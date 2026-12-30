@@ -50,6 +50,9 @@ var _dive_v := 0.0
 var _fall := 0.0
 var _leech := 0.0
 var _shown := {}
+var still := 0.0 # seconds without moving
+var _run := 0.0 # metres covered since the last spark of the "Dynamo"
+var _spirits := 0 # kills waiting to become a wisp
 
 
 func _ready() -> void:
@@ -175,6 +178,8 @@ func _move(delta: float) -> void:
 		dash(dir if dir.length() > 0.1 else flat_forward(), 0.2)
 		if G.stats.dashburst > 0:
 			arsenal.dash_blast(G.stats.dashburst / 100.0)
+		if G.stats.emberstep > 0:
+			arsenal.ember_step(G.stats.emberstep / 100.0)
 	if grounded:
 		air_jumps = int(G.stats.jump)
 	if in_jump and (grounded or air_jumps > 0):
@@ -209,8 +214,22 @@ func _move(delta: float) -> void:
 		_dive_v += clampf(_fall * 0.07, -1.1, -0.15)
 		if _fall < -6.0:
 			arsenal.fx.dust(position, 1.3)
+			if G.stats.stomp > 0 and (active or bot):
+				arsenal.stomp(G.stats.stomp)
+	var pace := Vector2(vel.x, vel.z).length()
+	still = still + delta if pace < 1.0 and dash_time <= 0.0 else 0.0
+	if G.stats.spark > 0:
+		_run += pace * delta * G.stats.spark
+		if _run > 15.0:
+			_run = 0.0
+			arsenal.discharge()
 	if grounded:
 		bob += Vector2(vel.x, vel.z).length() * delta * 1.35
+
+
+## Moving at full speed.
+func running() -> bool:
+	return dash_time > 0.0 or Vector2(vel.x, vel.z).length() > SPEED * 0.85
 
 
 func dash(dir: Vector3, time: float) -> void:
@@ -231,7 +250,11 @@ func hurt(damage: float, flags: int, knock: Vector2) -> void:
 	var taken: float = damage * G.stats.taken_mult
 	if hp < G.stats.max_hp * 0.35:
 		taken *= maxf(1.0 - G.stats.rampart / 100.0, 0.2)
+	if G.stats.rooted > 0 and still > 0.8:
+		taken *= 0.8
 	hp -= taken
+	if G.stats.chill > 0 and hp > 0.0:
+		arsenal.chill(5.0, G.stats.chill)
 	if G.stats.thorns > 0 and hp > 0.0:
 		arsenal.nova(4.5 * G.stats.area_mult, G.stats.thorns)
 	hurt_flash = 1.0
@@ -254,9 +277,12 @@ func hurt(damage: float, flags: int, knock: Vector2) -> void:
 
 
 func _use_phoenix() -> void:
-	G.relics.phenix -= 1
-	if G.relics.phenix <= 0:
-		G.relics.erase("phenix")
+	if G.relics.has("phenix"): # the tear breaks first
+		G.relics.phenix -= 1
+		if G.relics.phenix <= 0:
+			G.relics.erase("phenix")
+	else:
+		G.revived += 1
 	G.compute_stats(slot)
 	hp = G.stats.max_hp
 	invincible = 2.5
@@ -269,8 +295,14 @@ func on_kills(n: int) -> void:
 	if not alive:
 		return
 	_frenzy = 3.0
-	var heal: float = minf(G.stats.max_hp * G.stats.leech / 100.0 * n / 10.0, _leech)
+	var heal: float = minf(G.stats.max_hp * G.stats.leech / 100.0 * n / 10.0 * (1.0 + G.stats.lowleech / 100.0 if hp < G.stats.max_hp * 0.5 else 1.0), _leech)
 	_leech -= heal
+	if G.stats.wisp > 0:
+		_spirits += n
+		if _spirits >= 20:
+			@warning_ignore("integer_division")
+			arsenal.wisps(int(_spirits / 20 * G.stats.wisp))
+			_spirits %= 20
 	hp = minf(hp + heal, G.stats.max_hp)
 
 

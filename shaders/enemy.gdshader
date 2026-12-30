@@ -188,13 +188,24 @@ void fragment() {
 	bool metal = COLOR.a < 0.85;
 	vec3 c = COLOR.rgb * (0.88 + 0.24 * v_seed);
 	int bits = int(v_state.w + 0.5);
-	if ((bits & 2) != 0) c = mix(c, vec3(0.25, 0.65, 1.0), 0.6);
-	if ((bits & 1) != 0) c = mix(c, vec3(1.0, 0.3, 0.02), 0.35 + 0.25 * sin(TIME * 14.0 + v_wp.y * 9.0));
-	if ((bits & 4) != 0) c = mix(c, vec3(0.3, 1.0, 0.3), 0.3);
+	// Every status keeps the colours of the creature: frost settles on what faces up, a shaman lights the edges.
+	float rime = (bits & 2) != 0 ? smoothstep(0.35, 0.75, v_up * 0.55 + cel_noise(v_wp * 11.0) * 0.5 + cel_noise(v_wp * 37.0) * 0.2) : 0.0;
+	c = mix(c, vec3(0.80, 0.86, 0.88), rime * 0.8);
+	// On fire: flames climb from the feet, embers glow in thin cracks, the rest keeps its colour.
+	float lick = 0.0, crack = 0.0;
+	if ((bits & 1) != 0) {
+		float n = cel_noise(v_wp * vec3(9.0, 4.5, 9.0) - vec3(0.0, TIME * 3.4, 0.0)) * 0.65 + cel_noise(v_wp * vec3(21.0, 11.0, 21.0) - vec3(0.0, TIME * 6.0, 0.0)) * 0.35;
+		lick = smoothstep(0.0, 0.22, n - 0.27 - v_wp.y / model_height * 0.62);
+		crack = (1.0 - smoothstep(0.0, 0.055, abs(cel_noise(v_wp * 9.0 + 4.0) - 0.5))) * smoothstep(0.35, 0.6, cel_noise(v_wp * 3.0 + vec3(0.0, TIME * 0.8, 0.0)));
+		c *= mix(vec3(0.80, 0.72, 0.68), vec3(0.35, 0.2, 0.15), max(lick, crack * 0.8));
+	}
 	if ((pose == 8 || pose == 9) && v_state.x == 3.0) c = mix(c, vec3(1.0, 0.1, 0.05), smoothstep(-0.2, 0.2, sin(v_state.y * 40.0)) * 0.7);
 	ALBEDO = painted(c, v_up + (v_wp.y / model_height - 0.55) * 0.7, v_ao, 26.0);
 	ROUGHNESS = metal ? 0.3 : 1.0;
-	EMISSION = rim_light(NORMAL, VIEW, v_up) * (0.35 + c * 1.3);
+	float edge = rim_light(NORMAL, VIEW, v_up).b;
+	EMISSION = edge * vec3(0.72, 0.70, 0.78) * (0.2 + c * 1.5); // nearly white, or green and brown skins turn blue
+	if ((bits & 1) != 0) EMISSION += mix(vec3(0.85, 0.13, 0.01), vec3(0.95, 0.38, 0.05), lick * lick) * lick * 0.85 + vec3(1.0, 0.36, 0.05) * (crack * 0.9 + smoothstep(0.02, 0.3, edge) * 0.5);
+	if ((bits & 4) != 0) EMISSION += vec3(0.25, 0.9, 0.15) * smoothstep(0.02, 0.3, edge) * (0.45 + 0.2 * sin(TIME * 5.0));
 	if (COLOR.a < 0.35) EMISSION = COLOR.rgb * 2.2;
 	EMISSION += vec3(1.0, 0.9, 0.75) * smoothstep(0.05, 1.0, v_state.z) * mix(0.12, 0.5, smoothstep(1.5, 7.0, v_vd)); // gentle up close, or a crowd turns the screen white
 }

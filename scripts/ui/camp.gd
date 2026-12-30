@@ -11,6 +11,7 @@ const MASTERIES := 3
 const ALTAR := 4
 
 var tab := 0
+var purse := 0 # gold paid for the wave just finished
 var after_run := false # opened right after a prestige: only a new run can follow
 
 var _tabs: Array[Button] = []
@@ -22,6 +23,7 @@ var _go: Button
 var _close: Button
 var _found := []
 var _mastery := ""
+var _altar_branch := "puissance"
 
 
 func _ready() -> void:
@@ -66,7 +68,7 @@ func _ready() -> void:
 
 	var foot := UiKit.hbox(14)
 	v.add_child(foot)
-	_close = UiKit.button("Retour au village  [Tab]", func(): closed.emit())
+	_close = UiKit.button("Se promener  [Tab]", func(): closed.emit())
 	foot.add_child(_close)
 	foot.add_child(UiKit.spacer())
 	_go = UiKit.button("", func(): launch.emit(), UiKit.GOLD, 32)
@@ -79,6 +81,8 @@ func _ready() -> void:
 func show_camp(which := -1) -> void:
 	visible = true
 	_found = []
+	if after_run:
+		purse = 0
 	_mastery = G.weapon(0).type
 	_open(which if which >= 0 else tab)
 
@@ -93,7 +97,7 @@ func refresh() -> void:
 		return
 	_gold.text = "%s or" % G.num(G.gold)
 	_souls.text = "%s âme%s" % [G.num(G.souls), "s" if G.souls > 1 else ""]
-	_title.text = "Nouvelle expédition" if after_run else "Campement"
+	_title.text = "Nouvelle expédition" if after_run else Arena.PLACES[Waves.place(G.wave, G.run_seed)].name
 	_close.visible = not after_run
 	if G.wave <= Waves.LAST:
 		_go.text = "%s : %s ennemis  [Entrée]" % ["VAGUE FINALE" if G.wave == Waves.LAST else "Lancer la vague %d" % G.wave, G.num(Waves.count(G.wave))]
@@ -140,6 +144,8 @@ func _merchant() -> void:
 	var top := UiKit.hbox()
 	v.add_child(top)
 	top.add_child(UiKit.label("Reliques du jour : leurs effets durent jusqu'au prestige.", 20))
+	if purse > 0:
+		top.add_child(UiKit.label("    Prime de vague : +%s or" % G.num(purse), 20, UiKit.GOLD))
 	top.add_child(UiKit.spacer())
 	var rr := G.reroll_price()
 	top.add_child(_price_button("Renouveler l'étal", rr, false, func():
@@ -153,9 +159,13 @@ func _merchant() -> void:
 	flow.add_theme_constant_override("h_separation", 8)
 	flow.add_theme_constant_override("v_separation", 8)
 	v.add_child(_scroll(flow))
+	var begun := Perks.themes(G.perks)
+	for id in begun:
+		var th: Dictionary = Perks.THEMES[id]
+		flow.add_child(_chip("%s %s %d/%d" % [th.icon, th.name, begun[id], 3 if begun[id] < 3 else 6], "À 3 perks : %s\nÀ 6 perks : %s" % [Stats.describe(th.three), Stats.describe(th.six)], th.color if begun[id] >= 3 else UiKit.MUTED.darkened(0.3)))
 	for id in G.perks:
 		var k: Dictionary = Perks.LIST[id]
-		flow.add_child(_chip("%s %s ×%d" % [k.icon, k.name, G.perks[id]], "Perk : %s" % Stats.describe(k.stats), Weapons.QUALITIES[k.q].color))
+		flow.add_child(_chip("%s %s ×%d" % [k.icon, k.name, G.perks[id]], "Perk %s : %s" % [Perks.THEMES[k.theme].name, Stats.describe(k.stats)], Weapons.QUALITIES[k.q].color))
 	if G.relics.is_empty() and G.perks.is_empty():
 		flow.add_child(UiKit.label("Aucune pour l'instant.", 18, UiKit.MUTED))
 	for id in G.relics:
@@ -236,7 +246,7 @@ func _chests() -> void:
 			b.size_flags_vertical = SIZE_SHRINK_CENTER
 			row.add_child(b)
 		list.add_child(p)
-	list.add_child(UiKit.label("Améliorez ces chances à l'autel avec l'Œil du destin.", 15, UiKit.SOUL))
+	list.add_child(UiKit.label("L'Œil du destin, à l'autel, améliore les chances de tous les coffres.", 15, UiKit.SOUL))
 
 	var right := UiKit.vbox(10)
 	right.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -457,7 +467,7 @@ func _altar() -> void:
 	row.add_child(info)
 	info.add_child(UiKit.label("Prestige", 28, UiKit.SOUL, true))
 	var kept := "Vos armes" if G.lvl("coffre") == 0 else "Vos armes (sauf %d)" % G.lvl("coffre")
-	var txt := UiKit.label("Vague 1 : 1 âme, vague 2 : 2, vague 3 : 3... %s, votre or, vos reliques, votre niveau et vos perks disparaissent. Les âmes et les maîtrises restent." % kept, 16)
+	var txt := UiKit.label("Vague 1 : 1 âme, vague 2 : 2, vague 3 : 3... %s, votre or, vos reliques, votre niveau et vos perks disparaissent. Âmes, autel, maîtrises et jalons restent, et vous choisissez une bénédiction." % kept, 16)
 	txt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info.add_child(txt)
 	var b := UiKit.button("Prestige : +%s âme%s" % [G.num(gain), "s" if gain > 1 else ""], func(): prestige_asked.emit(), UiKit.SOUL.darkened(0.1), 26)
@@ -465,6 +475,19 @@ func _altar() -> void:
 	b.size_flags_vertical = SIZE_SHRINK_CENTER
 	row.add_child(b)
 	v.add_child(p)
+	var tabs := UiKit.hbox(6)
+	v.add_child(tabs)
+	for id in Relics.BRANCHES.keys() + ["gloire"]:
+		var br: Dictionary = Relics.BRANCHES.get(id, {name = "Jalons et bénédictions", icon = "🏆", color = UiKit.GOLD})
+		var on: bool = id == _altar_branch
+		var t := UiKit.button("%s  %s" % [br.icon, br.name], func():
+			_altar_branch = id
+			refresh(), br.color.darkened(0.15) if on else br.color.darkened(0.62), 19)
+		t.size_flags_horizontal = SIZE_EXPAND_FILL
+		tabs.add_child(t)
+	if _altar_branch == "gloire":
+		v.add_child(_scroll(_glory()))
+		return
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 10)
@@ -472,10 +495,13 @@ func _altar() -> void:
 	v.add_child(_scroll(grid))
 	for id in Relics.SOULS:
 		var u: Dictionary = Relics.SOULS[id]
+		if u.branch != _altar_branch:
+			continue
+		var tint: Color = Relics.BRANCHES[u.branch].color
 		var lvl := G.lvl(id)
 		var c := PanelContainer.new()
 		c.size_flags_horizontal = SIZE_EXPAND_FILL
-		c.add_theme_stylebox_override("panel", UiKit.box(UiKit.PANEL_2, UiKit.SOUL.darkened(0.4), 3, 10, 12))
+		c.add_theme_stylebox_override("panel", UiKit.box(UiKit.PANEL_2, tint.darkened(0.35), 3, 10, 12))
 		var r := UiKit.hbox(12)
 		c.add_child(r)
 		r.add_child(UiKit.label(u.icon, 34))
@@ -494,6 +520,43 @@ func _altar() -> void:
 			buy.size_flags_vertical = SIZE_SHRINK_CENTER
 			r.add_child(buy)
 		grid.add_child(c)
+
+
+## Milestones reached and blessings received.
+func _glory() -> Control:
+	var h := UiKit.hbox(18)
+	var left := UiKit.vbox(6)
+	left.size_flags_horizontal = SIZE_EXPAND_FILL
+	h.add_child(left)
+	left.add_child(UiKit.label("Jalons : récompenses de votre meilleure vague (%d)" % G.best_wave, 22, UiKit.GOLD, true))
+	for m in Relics.MILESTONES:
+		var done: bool = G.best_wave >= m[0]
+		var p := PanelContainer.new()
+		p.add_theme_stylebox_override("panel", UiKit.box(UiKit.PANEL_2, UiKit.GOLD.darkened(0.2) if done else UiKit.INK, 3, 8, 8))
+		var row := UiKit.hbox(12)
+		p.add_child(row)
+		row.add_child(UiKit.label("✔" if done else "Vague %d" % m[0], 17, UiKit.GREEN if done else UiKit.MUTED))
+		row.add_child(UiKit.label(m[1], 18, UiKit.PAPER if done else UiKit.MUTED, true))
+		row.add_child(UiKit.spacer())
+		row.add_child(UiKit.label(Stats.describe(m[2]), 16, UiKit.PAPER if done else UiKit.MUTED))
+		left.add_child(p)
+	var right := UiKit.vbox(6)
+	right.size_flags_horizontal = SIZE_EXPAND_FILL
+	h.add_child(right)
+	right.add_child(UiKit.label("Bénédictions reçues", 22, UiKit.SOUL, true))
+	if G.blessings.is_empty():
+		right.add_child(UiKit.label("Chaque prestige en propose trois : plus vous êtes allé loin, plus elles sont fortes.", 16, UiKit.MUTED))
+	for id in G.blessings:
+		var info: Dictionary = Relics.BLESSINGS[id]
+		var p := PanelContainer.new()
+		p.add_theme_stylebox_override("panel", UiKit.box(UiKit.PANEL_2, UiKit.SOUL.darkened(0.4), 3, 8, 8))
+		var row := UiKit.hbox(12)
+		p.add_child(row)
+		row.add_child(UiKit.label("%s  %s" % [info.icon, info.name], 18, UiKit.PAPER, true))
+		row.add_child(UiKit.spacer())
+		row.add_child(UiKit.label(Relics.blessing_text(id, G.blessings[id]), 16))
+		right.add_child(p)
+	return h
 
 
 # --- Bestiary --------------------------------------------------------------------

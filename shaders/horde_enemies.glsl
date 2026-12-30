@@ -21,6 +21,7 @@ int st;
 float dt, T, dur, dist, spd;
 vec2 dir, perp, want;
 bool face_player;
+bool walled; // something stands between this one and the player
 
 void go(int next) { st = next; E.s.y = 0.0; }
 void rest(float k) { E.s.z = D.b.w * k * (0.75 + 0.5 * rnd()); }
@@ -37,13 +38,43 @@ void die(bool counted_pos) {
 }
 
 bool melee(float reach, float dmg, uint flags, float push) {
-	if (dist < reach + D.a.z && abs(P.player.y - E.p.y) < D.a.w + 0.6) { hit_player(dmg, flags, dir * push); return true; }
+	if (!walled && dist < reach + D.a.z && abs(P.player.y - E.p.y) < D.a.w + 0.6) { hit_player(dmg, flags, dir * push); return true; }
 	return false;
 }
 
 void slam(float radius, float dmg, float push) {
 	fx_event(E.p.xyz, radius, 1.0);
-	if (dist < radius && P.player.y - ground(P.player.xz) < 0.55) hit_player(dmg, 4u, dir * push);
+	if (!walled && dist < radius && P.player.y - ground(P.player.xz) < 0.55) hit_player(dmg, 4u, dir * push);
+}
+
+// Marches the straight line to the player from wall to wall.
+bool wall_between() {
+	float r = D.a.z * 0.8, end = dist - max(D.a.z, 0.5) - 0.4, t = 0.0;
+	for (int i = 0; i < 20; i++) {
+		if (t >= end) return false;
+		float s = sdf(E.p.xz + dir * t);
+		if (s < r) { if (t > 0.6) return true; s = 0.4; } // leaning on a wall is not being behind it
+		t += max(s, 0.4);
+	}
+	return true;
+}
+
+// The way around: three cells down the slope of the distances.
+vec2 way() {
+	int l = D.a.z > 0.9 ? 1 : 0;
+	ivec2 c = cell_of(E.p.xz);
+	for (int k = 0; k < 3; k++) {
+		ivec2 to = c;
+		float best = field[flow_at(c, l)];
+		for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+			ivec2 n = clamp(c + ivec2(x, y), ivec2(0), ivec2(GRID - 1));
+			float f = field[flow_at(n, l)];
+			if (f < best) { best = f; to = n; }
+		}
+		c = to;
+	}
+	vec2 d = vec2(c) + 0.5 - 128.0 - E.p.xz;
+	return d / max(length(d), 0.01);
 }
 
 void keep_range(float lo, float hi, float strafe) {
@@ -53,6 +84,11 @@ void keep_range(float lo, float hi, float strafe) {
 }
 
 void on_move() {
+	if (walled) { // first come into view, then fight
+		want = way() * spd;
+		face_player = false;
+		return;
+	}
 	bool rdy = E.s.z <= 0.0;
 	float sd = E.s.w;
 	switch (CLS) {
@@ -163,6 +199,7 @@ void on_dash() {
 		dur = 2.2;
 		face_player = true;
 		want = dir * spd * 2.6;
+		if (walled) { go(MOVE); return; }
 		if (dist < 2.3 || t > dur) { melee(2.3, dmg, 0u, 6.0); rest(1.0); go(STRIKE); }
 		break;
 	case SHIELD: // shield bash
@@ -175,7 +212,8 @@ void on_dash() {
 		dur = 1.5;
 		want = E.x.xy * 24.0;
 		if (E.x.z < 0.5 && melee(1.75, dmg, 4u, 16.0)) E.x.z = 1.0;
-		if (t > dur || length(E.p.xz) > ARENA - 1.0) { rest(1.0); go(STUN); }
+		if (t > 0.1 && sdf(E.p.xz) < D.a.z + 0.15) { fx_event(E.p.xyz, 2.5, 1.0); t = dur + 1.0; } // head first into a wall
+		if (t > dur) { rest(1.0); go(STUN); }
 		break;
 	default: go(MOVE);
 	}
@@ -190,6 +228,7 @@ void on_special() {
 		if (t > dur) go(MOVE);
 		break;
 	case GLUTTON: // inhale: drags the player in
+		if (walled) { go(MOVE); return; }
 		dur = 2.0;
 		if (dist < D.b.y + 5.0 && dist > 2.0) {
 			atomicAdd(o[O_KX], uint(int(-dir.x * 26.0 * dt * 256.0)));
@@ -248,6 +287,9 @@ void take_hits() {
 		E.m.y = s.d.x;
 		bool crit = rnd() < s.d.y;
 		float dmg = s.c.x * (crit ? s.d.z : 1.0) * (0.9 + 0.2 * rnd());
+		dmg *= CLS < 3 ? P.race.x : CLS < 6 ? P.race.y : CLS < 9 ? P.race.z : CLS < 11 ? P.race.w : P.more.x;
+		if (E.m.w > 0.0) dmg *= P.map.w;
+		if (E.e.y > 0.0) dmg *= P.more.y;
 		vec2 away = type == 0 ? E.p.xz - from.xz : E.p.xz - P.player.xz;
 		away = normalize(away + 0.001);
 		if (CLS == SHIELD && st != STUN && st != STRIKE && dot(dir, -away) > 0.35) { // raised shield
@@ -262,8 +304,9 @@ void take_hits() {
 		int el = int(s.c.w);
 		float burn = s.c.x * 0.3 * (1.0 + fract(s.c.w) * 10.0);
 		if (el == 1) { E.e.y = 3.0; E.e.z = max(E.e.z, burn); }
-		if (el == 2) E.e.x = 2.5;
-		if (el == 4) { E.e.x = 2.5; E.e.y = 3.0; E.e.z = max(E.e.z, burn); }
+		if (el == 2 || el == 4 || el == 5) E.e.x = 2.5; // 5: stunned without the cold
+		if (el == 2 || el == 4) E.m.w = 2.5;
+		if (el == 4) { E.e.y = 3.0; E.e.z = max(E.e.z, burn); }
 		if (slot >= 0) atomicAdd(o[O_SHAPE + uint(slot) * 2u + 1u], 1u);
 		atomicAdd(o[O_HITS], 1u);
 		hit_event(vec3(mid.x, hi.y + 0.2, mid.z), dmg, crit ? 1.0 : 0.0, float(pc.cls));
@@ -301,6 +344,10 @@ void write_out(uint li, uint i, float sc, float prog, float fx) {
 	for (uint k = 0u; k < 16u; k++) decal[i * 16u + k] = dec[k];
 }
 
+bool can_stand(vec2 q) {
+	return sdf(q) > D.a.z + 0.2 && distance(q, P.player.xz) > P.spawnc.x * 0.6 && (P.pvel.w < 0.5 || field[flow_at(cell_of(q), D.a.z > 0.9 ? 1 : 0)] < 900.0);
+}
+
 void main() {
 	uint li = gl_GlobalInvocationID.x;
 	if (li >= pc.count) return;
@@ -319,9 +366,16 @@ void main() {
 				float a = rnd() * 6.2832;
 				float r = mix(P.spawnc.x, P.spawnc.y, sqrt(rnd()));
 				vec2 q = P.player.xz * 0.6 + vec2(cos(a), sin(a)) * r;
-				float l = length(q);
-				if (l > ARENA - 3.0) q *= (ARENA - 3.0) / l;
-				if (distance(q, P.player.xz) < P.spawnc.x * 0.6) q = -normalize(P.player.xz + 0.01) * P.spawnc.x;
+				for (int k = 0; k < 10 && !can_stand(q); k++) { // on free ground from which the player can be reached
+					a = rnd() * 6.2832;
+					q = P.player.xz * 0.6 + vec2(cos(a), sin(a)) * mix(P.spawnc.x * 0.8, P.map.z, sqrt(rnd()) * float(k + 1) * 0.1);
+				}
+				if (!can_stand(q)) { // next time
+					atomicAdd(o[O_SPAWNED + pc.cls], 0xffffffffu);
+					E.p = vec4(0.0, -500.0, 0.0, 0.0);
+					write_out(li, i, 0.0, 0.0, 0.0);
+					return;
+				}
 				float seed = rnd();
 				E.p = vec4(q.x, ground(q), q.y, 0.0);
 				E.v = vec4(0.0, 0.0, 0.0, D.a.x * P.mult.x);
@@ -349,13 +403,15 @@ void main() {
 	face_player = true;
 	dur = 1.0;
 
+	walled = P.pvel.w > 0.5 && dist > 1.0 && wall_between();
+
 	bool buffed = buffs[buff_cell(E.p.xz)] > uint(T * 100.0);
 	spd = D.a.y * P.mult.z * (E.e.x > 0.0 ? 0.4 : 1.0) * (buffed ? 1.35 : 1.0) * (0.88 + 0.24 * E.s.w);
 	float adt = dt * (E.e.x > 0.0 ? 0.6 : 1.0);
 	E.s.y += adt;
 	E.s.z -= adt;
 	E.e.xy = max(E.e.xy - dt, vec2(0.0));
-	E.m.x = max(E.m.x - dt * 6.0, 0.0);
+	E.m.xw = max(E.m.xw - dt * vec2(6.0, 1.0), vec2(0.0));
 
 	if (st != DYING && st != REVIVE) {
 		take_hits();
@@ -390,6 +446,16 @@ void main() {
 	case STUN: dur = CLS == RAM ? 2.2 : 1.2; face_player = false; if (E.s.y > dur) go(MOVE); break;
 	case REVIVE: dur = 2.4; face_player = false; if (E.s.y > dur) { fx_event(E.p.xyz, 1.8, 5.0); go(MOVE); } break;
 	case DYING: dur = 0.8; face_player = false; if (E.s.y > dur) st = DEAD; break;
+	}
+
+	// Along a wall rather than into it
+	float room = sdf(E.p.xz) - D.a.z;
+	vec2 out_ = room < 0.7 ? away_from_wall(E.p.xz) : vec2(0.0);
+	float into = -dot(want, out_);
+	if (into > 0.0 && st != DASH) {
+		float speed = length(want);
+		want += out_ * into * (1.0 - clamp(room, 0.0, 0.7));
+		want *= min(speed / max(length(want), 0.01), 3.0);
 	}
 
 	// Steering
@@ -432,17 +498,11 @@ void main() {
 	E.v.y -= 20.0 * dt;
 	E.p.xyz += E.v.xyz * dt;
 
-	for (int k = 0; k < int(P.spawnc.w); k++) {
-		vec4 ob = obstacles[k];
-		vec2 d = E.p.xz - ob.xy;
-		float l = length(d), r = ob.z + D.a.z;
-		if (l < r) {
-			vec2 nrm = d / max(l, 0.001);
-			E.p.xz = ob.xy + nrm * r;
-			// Slide around the obstacle instead of pushing into it.
-			vec2 tan_dir = vec2(-nrm.y, nrm.x) * (dot(vec2(-nrm.y, nrm.x), want) + (E.s.w - 0.5) >= 0.0 ? 1.0 : -1.0);
-			E.p.xz += tan_dir * spd * 0.8 * dt;
-		}
+	room = sdf(E.p.xz) - D.a.z;
+	if (room < 0.0) {
+		out_ = away_from_wall(E.p.xz);
+		E.p.xz -= out_ * room;
+		E.v.xz -= out_ * min(dot(E.v.xz, out_), 0.0);
 	}
 	if (st != DYING && P.pvel.w > 0.5) {
 		vec2 d = E.p.xz - P.player.xz;
@@ -450,7 +510,7 @@ void main() {
 		if (l < r) E.p.xz += (l > 0.01 ? d / l : vec2(1.0, 0.0)) * (r - l);
 	}
 	float edge = length(E.p.xz);
-	if (edge > ARENA) E.p.xz *= ARENA / edge;
+	if (edge > P.map.z) E.p.xz *= P.map.z / edge;
 	float g = ground(E.p.xz);
 	if (E.p.y <= g) { E.p.y = g; E.v.y = max(E.v.y, 0.0); }
 
@@ -464,7 +524,7 @@ void main() {
 
 	E.s.x = float(st);
 	en[i] = E;
-	float fx = min(E.m.x, 0.99) + (E.e.y > 0.0 ? 1.0 : 0.0) + (E.e.x > 0.0 ? 2.0 : 0.0) + (buffed ? 4.0 : 0.0);
+	float fx = min(E.m.x, 0.99) + (E.e.y > 0.0 ? 1.0 : 0.0) + (E.m.w > 0.0 ? 2.0 : 0.0) + (buffed ? 4.0 : 0.0);
 	float sc = D.c.x * (0.9 + 0.2 * E.s.w);
 	write_out(li, i, st == DEAD ? 0.0 : sc, E.s.y / dur, fx);
 }

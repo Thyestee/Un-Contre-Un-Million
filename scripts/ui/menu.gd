@@ -7,6 +7,7 @@ signal resume
 signal quit_to_title
 signal quit_game
 signal settings_changed
+signal erased
 
 var _box: VBoxContainer
 var _dim: ColorRect
@@ -143,9 +144,29 @@ func options(back: Callable) -> void:
 		settings_changed.emit()
 		options(back))
 	_box.add_child(full)
+	_box.add_child(UiKit.button("Réinitialiser la progression…", func(): _erase(back, false), Color("7a3b3b")))
 	_button("Retour", func():
 		G.save_game()
 		back.call())
+
+
+## Two pages of warning before everything goes.
+func _erase(back: Callable, sure: bool) -> void:
+	_page(0.88)
+	_back = options.bind(back)
+	_line("DERNIÈRE CONFIRMATION" if sure else "TOUT RECOMMENCER ?", 60, UiKit.RED)
+	if sure:
+		_line("Votre progression va être effacée maintenant.", 24, Color.WHITE, false)
+	else:
+		_line("Vous perdrez : %s âme%s, l'autel, les bénédictions, les jalons," % [G.num(G.souls), "s" if G.souls > 1 else ""], 21, Color.WHITE, false)
+		_line("les maîtrises et leurs talents, le bestiaire et l'expédition en cours.", 21, Color.WHITE, false)
+		_line("Vos réglages sont conservés. L'ancienne sauvegarde reste à côté, dans « sauvegarde.json.avant-reset ».", 16, UiKit.MUTED, false)
+	_box.add_child(_gap(8))
+	_button("Annuler", options.bind(back), UiKit.GOLD, 30)
+	if sure:
+		_button("Oui, effacer ma progression", func(): erased.emit(), UiKit.RED)
+	else:
+		_button("Continuer…", _erase.bind(back, true), Color("7a3b3b"))
 
 
 func _slider(text: String, key: String, lo: float, hi: float, step: float) -> void:
@@ -168,7 +189,8 @@ func _slider(text: String, key: String, lo: float, hi: float, step: float) -> vo
 
 
 ## A level gained during a wave: pick one perk, with the mouse or keys 1 to 3.
-func level_up(choices: Array, done: Callable) -> void:
+func level_up(choices: Array, done: Callable, again := Callable()) -> void:
+	var begun := Perks.themes(G.perks)
 	_page(0.62)
 	_line("NIVEAU %d" % G.level, 76, UiKit.GOLD)
 	_line("Choisissez un perk, valable jusqu'à la fin de l'expédition", 21, Color.WHITE, false)
@@ -183,7 +205,7 @@ func level_up(choices: Array, done: Callable) -> void:
 		var q: Dictionary = Weapons.QUALITIES[p.q]
 		var b := Button.new()
 		b.focus_mode = FOCUS_NONE
-		b.custom_minimum_size = Vector2(290, 330)
+		b.custom_minimum_size = Vector2(300, 400)
 		b.add_theme_stylebox_override("normal", UiKit.card(q.color))
 		b.add_theme_stylebox_override("hover", UiKit.card(q.color, true))
 		b.add_theme_stylebox_override("pressed", UiKit.card(q.color, true))
@@ -198,12 +220,13 @@ func level_up(choices: Array, done: Callable) -> void:
 			note += " · déjà ×%d" % owned
 		if most > 0:
 			note += " · max. %d" % most
-		for l in [UiKit.label(p.icon, 60), UiKit.label(p.name, 27, q.color.lightened(0.15), true), UiKit.label(note, 14, UiKit.MUTED), UiKit.label(Stats.describe(p.stats, 1.0, "\n"), 18)]:
+		for l in [UiKit.label(p.icon, 60), UiKit.label(p.name, 27, q.color.lightened(0.15), true), UiKit.label(note, 14, UiKit.MUTED), _theme_line(p.theme, int(begun.get(p.theme, 0))), UiKit.label(Stats.describe(p.stats, 1.0, "\n"), 18)]:
 			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			l.mouse_filter = MOUSE_FILTER_IGNORE
 			v.add_child(l)
 		v.add_child(UiKit.spacer())
+		v.add_child(_affinity(p.theme, int(begun.get(p.theme, 0))))
 		var key := UiKit.label(str(i + 1), 20, UiKit.MUTED, true)
 		key.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		v.add_child(key)
@@ -214,8 +237,72 @@ func level_up(choices: Array, done: Callable) -> void:
 		b.pressed.connect(pick)
 		_picks.append(pick)
 		row.add_child(b)
+	if again.is_valid() and G.perk_rerolls > 0:
+		_button("Second avis : relancer (%d)" % G.perk_rerolls, again, UiKit.SOUL.darkened(0.25), 20)
 	if G.pending > 1:
 		_line("Encore %d niveau%s à répartir ensuite" % [G.pending - 1, "x" if G.pending > 2 else ""], 17, UiKit.MUTED, false)
+
+
+static func _theme_line(id: String, owned: int) -> Label:
+	var t: Dictionary = Perks.THEMES[id]
+	return UiKit.label("%s %s  %d → %d" % [t.icon, t.name, owned, owned + 1], 17, t.color)
+
+
+## What the next step of this theme gives, and whether this card reaches it.
+static func _affinity(id: String, owned: int) -> Label:
+	var t: Dictionary = Perks.THEMES[id]
+	var text := "Affinités complètes"
+	var hot := false
+	if owned < 6:
+		var step := 3 if owned < 3 else 6
+		hot = owned + 1 == step
+		text = "%s à %d perks : %s" % ["Affinité" if step == 3 else "Maîtrise", step, Stats.describe(t.three if step == 3 else t.six)]
+	var l := UiKit.label(text, 14, t.color if hot else UiKit.MUTED)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.mouse_filter = MOUSE_FILTER_IGNORE
+	return l
+
+
+## After a prestige: one permanent blessing out of three.
+func blessing(done: Callable) -> void:
+	_page(0.8)
+	_line("BÉNÉDICTION", 76, UiKit.SOUL)
+	_line("Choisissez-en une, conservée pour toujours. Plus vous finissez de vagues, plus elle est forte (cette fois : %d)." % G.boon_waves, 21, Color.WHITE, false)
+	_box.add_child(_gap(6))
+	var row := UiKit.hbox(18)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_box.add_child(row)
+	for i in G.boons.size():
+		var id: String = G.boons[i]
+		var info: Dictionary = Relics.BLESSINGS[id]
+		var b := Button.new()
+		b.focus_mode = FOCUS_NONE
+		b.custom_minimum_size = Vector2(300, 300)
+		b.add_theme_stylebox_override("normal", UiKit.card(UiKit.SOUL))
+		b.add_theme_stylebox_override("hover", UiKit.card(UiKit.SOUL, true))
+		b.add_theme_stylebox_override("pressed", UiKit.card(UiKit.SOUL, true))
+		var v := UiKit.vbox(8)
+		v.set_anchors_and_offsets_preset(PRESET_FULL_RECT, PRESET_MODE_MINSIZE, 18)
+		v.mouse_filter = MOUSE_FILTER_IGNORE
+		b.add_child(v)
+		var had := float(G.blessings.get(id, 0.0))
+		for l in [UiKit.label(info.icon, 58), UiKit.label(info.name, 25, UiKit.SOUL, true), UiKit.label(Relics.blessing_text(id, G.boon_value(id)), 20), UiKit.label("Déjà acquis : %s" % Relics.blessing_text(id, had) if had > 0.0 else "", 14, UiKit.MUTED)]:
+			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l.mouse_filter = MOUSE_FILTER_IGNORE
+			v.add_child(l)
+		v.add_child(UiKit.spacer())
+		var key := UiKit.label(str(i + 1), 20, UiKit.MUTED, true)
+		key.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		v.add_child(key)
+		var pick := func():
+			_picks = []
+			Sfx.play("jackpot", 1.2)
+			done.call(id)
+		b.pressed.connect(pick)
+		_picks.append(pick)
+		row.add_child(b)
 
 
 static func _gap(h: float) -> Control:

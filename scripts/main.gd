@@ -13,8 +13,11 @@ extends Node3D
 ##   --only=3:5,8:1       replace the wave with 5 of class 3 and 1 of class 8
 ##   --sim=N              shop as the bot would for waves 1..wave-1, after spending N souls
 ##   --screen=title|camp|wave --tab=N   --fps   --no-hud   --speed=X   --pose=x,z,yaw,pitch[,height]
+##   --place=0..3         village, cemetery, sewer, city
 
 enum State { TITLE, CAMP, WAVE, OVER }
+
+const ALTAR_TAB := Camp.ALTAR
 
 var state := State.TITLE
 var arena: Arena
@@ -33,13 +36,19 @@ var _wave_time := 0.0
 var _orbit := 0.0
 var _bot: Autoplay
 var _bot_waves := 0
+var _sun: DirectionalLight3D
+var _world := WorldEnvironment.new()
 
 
 func _ready() -> void:
 	_apply_args()
-	_environment()
-	arena = Arena.new()
+	var t := Time.get_ticks_msec()
+	arena = Arena.create(_place())
 	add_child(arena)
+	if G.args.has("fps"):
+		print("[jeu] %s : %d ms, %d obstacles" % [Arena.PLACES[arena.place].name, Time.get_ticks_msec() - t, arena.obstacles.size() / 2])
+	_environment()
+	add_child(_world)
 	fx = Fx.new()
 	add_child(fx)
 	horde = _new_horde()
@@ -84,6 +93,11 @@ func _ready() -> void:
 	menu.quit_game.connect(_quit)
 	get_tree().auto_accept_quit = false
 	menu.settings_changed.connect(_apply_settings)
+	menu.erased.connect(func():
+		state = State.TITLE # leaves the wave without giving anything back
+		G.reset_progress()
+		Sfx.play("death", 1.4)
+		_to_title())
 	G.changed.connect(player.refresh_weapon)
 	G.mastered.connect(func(type: String, level: int):
 		hud.note("Maîtrise %s : niveau %d, un point de talent" % [Weapons.TYPES[type].name, level])
@@ -112,7 +126,7 @@ func _new_horde() -> Horde:
 	var h := Horde.new()
 	h.name = "Horde"
 	add_child(h)
-	h.setup(G.HORDE_SIZES[clampi(int(G.settings.horde), 0, 3)], arena.obstacles)
+	h.setup(G.HORDE_SIZES[clampi(int(G.settings.horde), 0, 3)], arena)
 	return h
 
 
@@ -158,11 +172,32 @@ func _simulate(souls: int) -> void:
 	print("[sim] vague %d : %s (%s, niv. %d), %.0f dégâts, zone x%.2f, vitesse x%.2f, vie %d, reliques %s" % [target, arm.name, arm.type, arm.ilvl, Weapons.base_damage(arm) * G.stats.dmg_mult, G.stats.area_mult, G.stats.speed_mult, G.stats.max_hp, G.relics])
 
 
+## Where the next wave is fought.
+func _place() -> int:
+	return int(G.args.place) if G.args.has("place") else Waves.place(G.wave, G.run_seed)
+
+
+## Moves everyone to the place of the next wave, if it is not here.
+func _travel() -> void:
+	if _place() == arena.place:
+		return
+	horde.clear()
+	arena.queue_free()
+	_sun.queue_free()
+	arena = Arena.create(_place())
+	add_child(arena)
+	_environment()
+	player.arena = arena
+	arsenal.arena = arena
+	horde.enter(arena)
+	player.respawn()
+
+
 func _environment() -> void:
-	add_child(Look.sun())
-	var node := WorldEnvironment.new()
-	node.environment = Look.environment()
-	add_child(node)
+	_sun = Look.sun(arena.place)
+	add_child(_sun)
+	_world.environment = Look.environment(arena.place)
+	Look.set_air(arena.place)
 
 
 func _apply_settings() -> void:
@@ -188,6 +223,7 @@ func _to_title() -> void:
 		G.abandon_wave()
 	state = State.TITLE
 	horde.clear()
+	_travel()
 	arsenal.reset()
 	player.active = false
 	hud.visible = false
@@ -205,12 +241,22 @@ func _enter_camp(tab := -1) -> void:
 		player.respawn()
 	state = State.CAMP
 	menu.visible = false
+	_travel()
 	hud.visible = false
 	hud.in_wave = false
 	player.active = false
 	player.refresh_weapon()
-	camp.show_camp(tab)
 	_mouse(false)
+	if not G.boons.is_empty():
+		if player.bot:
+			G.bless(G.boons[0])
+		else:
+			menu.blessing(func(id: String):
+				G.bless(id)
+				menu.visible = false
+				camp.show_camp(ALTAR_TAB))
+			return
+	camp.show_camp(tab)
 
 
 func _close_camp() -> void:
@@ -254,7 +300,9 @@ func _start_wave() -> void:
 		if counts[id] > 0 and Bestiary.LIST[id].wave == G.wave:
 			fresh.append(Bestiary.full_name(id))
 	var title := "LE MILLION" if G.wave == Waves.LAST else "VAGUE %d" % G.wave
-	hud.banner(title, "%s ennemis%s" % [G.num(Waves.count(G.wave)), "   Nouveau : " + ", ".join(fresh) if not fresh.is_empty() else ""], 4.0)
+	if (G.wave - 1) % Waves.STAY == 0:
+		title = Arena.PLACES[arena.place].name.to_upper() if G.wave < Waves.LAST else title
+	hud.banner(title, "Vague %d : %s ennemis%s" % [G.wave, G.num(Waves.count(G.wave)), "   Nouveau : " + ", ".join(fresh) if not fresh.is_empty() else ""], 4.0)
 	Sfx.play("horn", 0.8 if G.wave % 10 == 0 else 1.0)
 	_mouse(true)
 
@@ -341,6 +389,7 @@ func _finish_run(kept: Array) -> void:
 
 func _wave_done() -> void:
 	var n := G.wave
+	camp.purse = G.wave_purse()
 	G.wave_cleared()
 	hud.in_wave = false
 	print("[jeu] vague %d terminée en %.1f s, vie %d/%d, or %d" % [n, _wave_time, player.hp, G.stats.max_hp, G.gold])
@@ -371,12 +420,19 @@ func _level_up() -> void:
 	_mouse(false)
 	Sfx.play("level")
 	menu.level_up(G.perk_choices(), func(id: String):
+		var theme: String = Perks.LIST[id].theme
 		G.take_perk(id)
+		var n := int(Perks.themes(G.perks)[theme])
+		if n in [3, 6]:
+			hud.note("%s %s : %s" % ["Affinité" if n == 3 else "Maîtrise", Perks.THEMES[theme].name, Stats.describe(Perks.THEMES[theme].three if n == 3 else Perks.THEMES[theme].six)])
 		fx.level_up(player.position)
 		if G.pending > 0:
 			_level_up()
 		else:
-			_set_paused(false))
+			_set_paused(false),
+		func():
+			G.reroll_perks()
+			_level_up())
 
 
 func _set_paused(on: bool) -> void:
@@ -435,7 +491,7 @@ func _process(delta: float) -> void:
 		_wave_time += delta
 		if horde.finished() and _clear_wait < 0.0:
 			_clear_wait = 1.6
-			hud.banner("VAGUE %d TERMINÉE" % G.wave, "+%s âme%s au prochain prestige" % [G.num(G.wave), "s" if G.wave > 1 else ""], 2.5)
+			hud.banner("VAGUE %d TERMINÉE" % G.wave, "+%s âme%s au prochain prestige%s" % [G.num(G.wave), "s" if G.wave > 1 else "", "     Prime : +%s or" % G.num(G.wave_purse()) if G.wave_purse() > 0 else ""], 2.5)
 		if _clear_wait > 0.0:
 			_clear_wait -= delta
 			if _clear_wait <= 0.0 and player.alive:

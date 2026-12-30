@@ -13,7 +13,7 @@ signal killed(count: int)
 
 const CLASSES := 14
 const MAX_SHAPES := 64
-const MAX_OBSTACLES := 96
+const MAX_OBSTACLES := 640
 const MAX_GAS := 512
 const OUT_WORDS := 1064
 const O_TARGET := 52
@@ -23,6 +23,7 @@ const O_NEAR_N := 1032
 const O_NEAR_R := 1048
 const NEAR_FAR := 24.0 # beyond this distance the light models are always used
 const FAR := 0xffffffff
+const SPREAD := 12 # cells the distances to the player travel per frame
 
 var rd: RenderingDevice
 var ok := false
@@ -36,6 +37,7 @@ var near_dist := 1e9
 var near_dir := Vector3.FORWARD # flat world direction to the nearest enemy
 var exec := 0.0 # hits kill below this share of life
 var frozen := 0.0 # hitstop: the horde stands still for this long
+var harm := {race = [1.0, 1.0, 1.0, 1.0, 1.0], frozen = 1.0, burning = 1.0} # damage multipliers
 
 var _slots := PackedInt32Array()
 var _offsets := PackedInt32Array()
@@ -64,10 +66,11 @@ var _kills_seen := PackedInt32Array()
 var _budget := 0.0
 var _rate := 5.0
 var _obstacles := 0
+var _radius := 112.0
 var _mult := Vector3.ONE
 
 
-func setup(cap: int, obstacles: PackedVector4Array) -> bool:
+func setup(cap: int, arena: Arena) -> bool:
 	alive_cap = cap
 	_near_cap = clampi(roundi(sqrt(cap) * 1.3), 48, 144)
 	rd = RenderingServer.get_rendering_device()
@@ -90,22 +93,18 @@ func setup(cap: int, obstacles: PackedVector4Array) -> bool:
 	_near_r.resize(CLASSES)
 	_near_r.fill(12.0)
 
-	_buf.params = rd.uniform_buffer_create(80)
+	_buf.params = rd.uniform_buffer_create(128)
 	_buf.classes = _storage(defs.to_byte_array())
 	_buf.enemies = rd.storage_buffer_create(slots * 96, _zeros(slots * 96))
 	_buf.out = rd.storage_buffer_create(OUT_WORDS * 4, _zeros(OUT_WORDS * 4))
 	_buf.grid = rd.storage_buffer_create(256 * 256 * 16, _zeros(256 * 256 * 16))
 	_buf.buffs = rd.storage_buffer_create(1024 * 4, _zeros(1024 * 4))
 	_buf.shapes = rd.storage_buffer_create(MAX_SHAPES * 64, _zeros(MAX_SHAPES * 64))
-	_obstacles = mini(obstacles.size(), MAX_OBSTACLES)
-	var ob := PackedFloat32Array()
-	for i in MAX_OBSTACLES:
-		var o := obstacles[i] if i < obstacles.size() else Vector4.ZERO
-		ob.append_array([o.x, o.y, o.z, o.w])
-	_buf.obstacles = _storage(ob.to_byte_array())
+	_buf.obstacles = rd.storage_buffer_create(MAX_OBSTACLES * 32, _zeros(MAX_OBSTACLES * 32))
+	_buf.field = rd.storage_buffer_create((512 * 512 + 2 * 256 * 256) * 4)
 	_buf.gas = rd.storage_buffer_create(MAX_GAS * 32, _zeros(MAX_GAS * 32))
 
-	for name_ in ["grid", "enemies", "gas"]:
+	for name_ in ["grid", "enemies", "gas", "field"]:
 		var file: RDShaderFile = load("res://shaders/horde_%s.glsl" % name_)
 		var spirv := file.get_spirv()
 		if spirv.compile_error_compute != "":
@@ -133,7 +132,39 @@ func setup(cap: int, obstacles: PackedVector4Array) -> bool:
 	_gas_mm = _multimesh(_puffs(), preload("res://shaders/gas.gdshader"), {}, MAX_GAS, huge)
 	_set1_gas = _mm_set([_gas_mm], "gas")
 	ok = true
+	enter(arena)
 	return true
+
+
+## Learns the walls of a new place.
+func enter(arena: Arena) -> void:
+	clear()
+	_radius = arena.radius
+	@warning_ignore("integer_division")
+	_obstacles = mini(arena.obstacles.size() / 2, MAX_OBSTACLES)
+	if _obstacles > 0:
+		var bytes := arena.obstacles.slice(0, _obstacles * 2).to_byte_array()
+		rd.buffer_update(_buf.obstacles, 0, bytes.size(), bytes)
+	rd.buffer_update(_buf.params, 0, 128, _params(Vector3.ZERO, Vector3.ZERO, false, 0.0, 10.0, 20.0, 0))
+	var list := rd.compute_list_begin()
+	rd.compute_list_bind_compute_pipeline(list, _pipe.field)
+	rd.compute_list_bind_uniform_set(list, _set0.field, 0)
+	rd.compute_list_set_push_constant(list, PackedInt32Array([0, 0, 0, 0]).to_byte_array(), 16)
+	rd.compute_list_dispatch(list, 64, 64, 1)
+	rd.compute_list_end()
+
+
+func _params(pos: Vector3, vel: Vector3, here: bool, dt: float, inner: float, outer: float, shapes: int) -> PackedByteArray:
+	var r: Array = harm.race
+	return PackedFloat32Array([
+		pos.x, pos.y, pos.z, 1.25,
+		vel.x, vel.y, vel.z, 1.0 if here else 0.0,
+		_time, dt, float(_frame % 1000000), float(randi() % 100000),
+		_mult.x, _mult.y, _mult.z, exec,
+		inner, outer, float(shapes), float(_obstacles),
+		Arena.hills.x, Arena.hills.y, _radius, harm.frozen,
+		r[0], r[1], r[2], r[3],
+		r[4], harm.burning, 0.0, 0.0]).to_byte_array()
 
 
 func _multimesh(mesh: Mesh, shader: Shader, look: Dictionary, count: int, aabb: AABB) -> MultiMesh:
@@ -191,7 +222,7 @@ static func _puffs() -> Mesh:
 
 func _uniforms() -> Array[RDUniform]:
 	var list: Array[RDUniform] = []
-	var names := ["params", "classes", "enemies", "out", "grid", "buffs", "shapes", "obstacles", "gas"]
+	var names := ["params", "classes", "enemies", "out", "grid", "buffs", "shapes", "obstacles", "gas", "field"]
 	for i in names.size():
 		var u := RDUniform.new()
 		u.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER if i == 0 else RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
@@ -351,12 +382,7 @@ func step(delta: float, player_pos: Vector3, player_vel: Vector3, player_alive: 
 	var spread := clampf(log(maxf(total, 1.0)) / log(5000.0), 0.0, 1.0)
 	var inner := lerpf(14.0, 34.0, spread) if total < 20000 else 28.0
 	var outer := lerpf(26.0, 62.0, spread) if total < 20000 else 72.0
-	rd.buffer_update(_buf.params, 0, 80, PackedFloat32Array([
-		player_pos.x, player_pos.y, player_pos.z, 1.25,
-		player_vel.x, player_vel.y, player_vel.z, 1.0 if player_alive else 0.0,
-		_time, dt, float(_frame % 1000000), float(randi() % 100000),
-		_mult.x, _mult.y, _mult.z, exec,
-		inner, outer, float(n), float(_obstacles)]).to_byte_array())
+	rd.buffer_update(_buf.params, 0, 128, _params(player_pos, player_vel, player_alive, dt, inner, outer, n))
 	if n > 0:
 		var data := PackedFloat32Array()
 		for i in n:
@@ -375,7 +401,18 @@ func step(delta: float, player_pos: Vector3, player_vel: Vector3, player_alive: 
 			rd.buffer_clear(_near_rid[id], 0, _near_cap * 64)
 	rd.buffer_clear(_buf.grid, 0, 256 * 256 * 16)
 
+	# Let the distances to the player spread over the map.
 	var list := rd.compute_list_begin()
+	rd.compute_list_bind_compute_pipeline(list, _pipe.field)
+	rd.compute_list_bind_uniform_set(list, _set0.field, 0)
+	for i in SPREAD:
+		for layer in 2:
+			rd.compute_list_set_push_constant(list, PackedInt32Array([1, layer, 0, 0]).to_byte_array(), 16)
+			rd.compute_list_dispatch(list, 32, 32, 1)
+		rd.compute_list_add_barrier(list)
+	rd.compute_list_end()
+
+	list = rd.compute_list_begin()
 	rd.compute_list_bind_compute_pipeline(list, _pipe.grid)
 	rd.compute_list_bind_uniform_set(list, _set0.grid, 0)
 	for id in CLASSES:

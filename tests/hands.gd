@@ -1,6 +1,6 @@
 extends SceneTree
 ## Film strips of the first-person animations:
-##   godot --path . -s tests/hands.gd -- out.jpg type,type… [quality]
+##   godot --path . -s tests/hands.gd -- out.jpg type,type… [quality] [special]
 
 func _init() -> void:
 	var a := OS.get_cmdline_user_args()
@@ -30,8 +30,8 @@ func _init() -> void:
 		view._raise = 1.0
 		for f in FRAMES:
 			view._combo = 1 # always the first of the combo
-			view.swing(1.0, 0.0 if types[row] in ["arc", "arbalete"] else 0.4)
-			view._clock = [0.0, 0.2, 0.32, 0.4, 0.5, 0.68, 0.98][f]
+			view.swing(1.0, 0.0 if types[row] in ["arc", "arbalete"] else 0.4, a.size() > 3)
+			view._clock = [0.001, 0.2, 0.32, 0.4, 0.5, 0.68, 0.98][f]
 			for i in 60: # let the springs settle
 				view._land = 0.0
 				view._land_v = 0.0

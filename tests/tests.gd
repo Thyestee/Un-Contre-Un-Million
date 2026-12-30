@@ -12,7 +12,7 @@ func check(ok: bool, what: String) -> void:
 
 func _ready() -> void:
 	# Every script must at least compile.
-	for dir in ["res://scripts", "res://scripts/data", "res://scripts/horde", "res://scripts/player", "res://scripts/ui", "res://scripts/world"]:
+	for dir in ["res://scripts", "res://scripts/data", "res://scripts/horde", "res://scripts/player", "res://scripts/ui", "res://scripts/world", "res://scripts/world/places"]:
 		for f in DirAccess.get_files_at(dir):
 			if f.ends_with(".gd"):
 				check((load(dir.path_join(f)) as GDScript).can_instantiate(), "compile " + f)
@@ -34,6 +34,24 @@ func _ready() -> void:
 	var last := Waves.compose(Waves.LAST, 3)
 	check(not last.has(0), "la vague finale réunit toutes les classes")
 	check([Waves.souls(0), Waves.souls(1), Waves.souls(2), Waves.souls(3), Waves.souls(50)] == [0, 1, 3, 6, 1275], "âmes : 1, puis 2 de plus, puis 3 de plus...")
+
+	# Places
+	var trips := true
+	for run in 40:
+		var seen := {}
+		for w in range(1, Waves.LAST + 1):
+			seen[Waves.place(w, run)] = true
+			trips = trips and (w % Waves.STAY != 0 or w == Waves.LAST or Waves.place(w, run) != Waves.place(w + 1, run)) and Waves.place(w, run) == Waves.place(w - (w - 1) % Waves.STAY, run)
+		trips = trips and seen.size() == 4 and Waves.place(1, run) == Arena.VILLAGE and Waves.place(Waves.LAST, run) == Arena.CITY
+	check(trips, "un nouveau lieu toutes les 5 vagues, les quatre dans chaque expédition")
+	var walkable := true
+	for which in Arena.PLACES.size():
+		var place := Arena.create(which)
+		add_child(place)
+		var p := place.collide(Vector3(0, 0, 4), 0.4)
+		walkable = walkable and Vector2(p.x, p.z - 4.0).length() < 0.1 and place.obstacles.size() > 40
+		place.free()
+	check(walkable, "chaque lieu se construit et laisse le départ libre")
 
 	var races := {}
 	for e in Bestiary.LIST:
@@ -86,12 +104,79 @@ func _ready() -> void:
 	check(Relics.soul_cost("voie", 0) == 1000 and Relics.SOULS.voie.max == 1, "la troisième voie coûte 1 000 âmes, une seule fois")
 	G.soul_levels = {}
 	var known := true
+	var sizes := {}
+	for id in Perks.LIST:
+		sizes[Perks.LIST[id].theme] = int(sizes.get(Perks.LIST[id].theme, 0)) + 1
+	check(sizes.size() == Perks.THEMES.size() and sizes.values().min() >= 4, "chaque perk a un thème, chaque thème au moins 4 perks")
+	for t in Perks.THEMES:
+		for key in Perks.THEMES[t].three.keys() + Perks.THEMES[t].six.keys():
+			known = known and Stats.TEXT.has(key)
+	for id in Relics.SOULS:
+		known = known and Relics.BRANCHES.has(Relics.SOULS[id].branch)
+		for key in Relics.SOULS[id].get("stats", {}):
+			known = known and Stats.TEXT.has(key)
+	for id in Relics.BLESSINGS:
+		known = known and (id == "chance" or Stats.TEXT.has(id))
+	for m in Relics.MILESTONES:
+		for key in m[2]:
+			known = known and Stats.TEXT.has(key)
 	for id in Perks.LIST:
 		for key in Perks.LIST[id].stats:
 			known = known and Stats.TEXT.has(key)
 	for id in Relics.LIST:
 		for key in Relics.LIST[id].stats:
 			known = known and Stats.TEXT.has(key) and not Stats.text(key, 1.0).is_empty()
+
+	G.perks = {braise = 2}
+	G.compute_stats()
+	var burn: float = G.stats.burn
+	G.perks = {braise = 2, brasier = 1}
+	G.compute_stats()
+	check(G.stats.burn == burn + 10 and G.stats.vsburn == 20, "trois perks de feu éveillent l'affinité du feu")
+	G.perks = {braise = 5, brasier = 1}
+	G.compute_stats()
+	check(G.stats.vsburn == 45, "six perks de feu éveillent la maîtrise du feu")
+	G.perks = {}
+	check(Stats.text("life", -12.0).begins_with("-12") and Stats.text("dmg", 38.0).begins_with("+38"), "un malus s'écrit avec un seul signe")
+
+	# Gold
+	G.reset_run([])
+	G.gain_kills(100, "arc")
+	check(G.gold == 100, "un ennemi tué rapporte 1 or")
+	G.soul_levels = {dime = 5, solde = 2}
+	G.compute_stats()
+	G.gold = 0
+	for i in 100:
+		G.gain_kills(1, "arc")
+	check(G.gold == 150, "la dîme de guerre ajoute 10 % d'or par ennemi et par niveau")
+	G.wave = 6
+	check(G.wave_purse() == 48, "la solde paie 4 or × niveau × vague")
+	G.wave = 1
+
+	# Chests: the Œil du destin helps every chest in the same proportion
+	G.soul_levels = {destin = 10}
+	var ratio := []
+	for c in Weapons.CHESTS:
+		var bare := Weapons.odds(c.luck)
+		var lucky := Weapons.odds(G.luck(c))
+		ratio.append((lucky[5] / lucky[0]) / (bare[5] / bare[0]))
+	check(ratio.max() - ratio.min() < 0.01 and ratio[0] > 5.0, "l'Œil du destin sert autant dans tous les coffres")
+	print("        niveau 10 : chances mythiques ×%.1f dans chaque coffre" % ratio[0])
+
+	# What a run starts with
+	G.soul_levels = {bourse = 2, veteran = 2, avis = 1, lignee = 3, heritage = 2}
+	G.reset_run([])
+	check(G.gold == 60 and G.pending == 2 and G.perk_rerolls == 2 and G.weapon(0).q == 3 and G.relics.values().reduce(func(a, b): return a + b, 0) == 2, "l'autel garnit le départ : or, perks, relances, arme, reliques")
+	var first := G.perk_choices()
+	check(G.reroll_perks() and G.perk_rerolls == 1 and not G.perk_choices().is_empty() and first.size() == 2, "un second avis relance les perks")
+	G.soul_levels = {}
+	G.reset_run([])
+	G.souls = 100
+	G.buy_soul("bourse")
+	G.buy_soul("lignee")
+	check(G.gold == 20 and G.weapon(0).q == 1, "acheté avant de partir, un bonus de départ compte tout de suite")
+	G.soul_levels = {}
+	G.reset_run([])
 
 	# Masteries: for good
 	var shaped: bool = Talents.TREES.keys() == Weapons.TYPES.keys()
@@ -117,9 +202,10 @@ func _ready() -> void:
 	check(not G.learn("arc", 0, 1), "pas de talent sans maîtrise")
 	G.checkpoint()
 	var xp: float = G.xp
+	var from := G.level
 	G.gain_kills(5000, "epee")
 	G.abandon_wave()
-	check(G.level == 3 and G.xp == xp and G.pending == 0, "abandonner une vague rend le niveau du départ")
+	check(G.level == from and G.xp == xp and G.pending == 0, "abandonner une vague rend le niveau du départ")
 
 	G.wave = 11
 	G.souls = 0
@@ -127,6 +213,16 @@ func _ready() -> void:
 	var kept := Weapons.roll(10, 0.0, 0.0, G.rng, "", 3)
 	G.weapons.append(kept)
 	check(G.prestige([kept]) == 55 and G.souls == 55, "10 vagues terminées = 55 âmes")
+	check(G.boons.size() == 3 and G.boon_waves == 10, "le prestige propose trois bénédictions")
+	var boon: String = G.boons[0]
+	G.bless(boon)
+	G.bless(boon)
+	check(is_equal_approx(G.blessings[boon], snappedf(Relics.BLESSINGS[boon].per * 10.0, 0.1)) and G.boons.is_empty(), "une seule bénédiction, à la mesure des vagues terminées")
+	G.best_wave = 25
+	G.compute_stats()
+	check(G.stats.dash == 3.0, "les jalons comptent")
+	G.best_wave = 0
+	G.blessings = {}
 	check(G.wave == 1 and G.gold == 0 and G.relics.is_empty() and G.weapons.size() == 1 and G.level == 1 and G.perks.is_empty(), "le prestige remet l'expédition à zéro")
 	check(Talents.spent(G.talents.epee) == 21, "maîtrises et talents survivent au prestige")
 	G.souls = 1000
@@ -151,6 +247,13 @@ func _ready() -> void:
 	check(G.level > 5 and G.pending == G.level - 1, "une expédition de la version 0.1 en cours reçoit ses niveaux")
 	G.apply_save(JSON.parse_string(JSON.stringify({version = 2, perks = {forge = 2, inconnu = 1}, level = 7, talents = {arc = [[5, 1, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]]}, mastery = {arc = 900}})))
 	check(G.perks.size() == 1 and G.level == 7 and G.talents.arc[0][1] == 1 and Talents.spent(G.talents.arc) == 6, "niveau, perks et talents se relisent")
+	G.apply_save(JSON.parse_string(JSON.stringify({version = 2, souls = 3, soul_levels = {destin = 4, force = 2, vieux = 1}})))
+	check(G.souls == 13 and G.soul_levels.size() == 1, "l'Œil du destin de la version 0.2 est remboursé")
+	G.apply_save(JSON.parse_string(JSON.stringify({version = 3, souls = 3, soul_levels = {destin = 4}, blessings = {dmg = 6.0, rien = 1}, boons = ["gold", "rien"], boon_waves = 7, revived = 1})))
+	check(G.lvl("destin") == 4 and G.blessings.size() == 1 and G.boons == ["gold"] and G.boon_waves == 7 and G.revived == 1, "bénédictions et autel se relisent")
+	G.settings.sens = 2.5
+	G.reset_progress()
+	check(G.souls == 0 and G.soul_levels.is_empty() and G.blessings.is_empty() and G.mastery.is_empty() and G.wave == 1 and G.settings.sens == 2.5, "la remise à zéro efface tout sauf les réglages")
 	check(G.num(1234567) == "1 234 567", "format des nombres")
 	for id in Bestiary.LIST.size():
 		for far in ["", "_far"]:

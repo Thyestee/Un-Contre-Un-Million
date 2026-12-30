@@ -1,10 +1,16 @@
 class_name MeshKit
 extends RefCounted
 ## Builds meshes in code: blobs, tapered tubes, bevelled boxes, lathed and lofted shapes, with
-## vertex colours. COLOR.a says what a vertex is made of: 0 glows, METAL shines, 1 is matte.
+## vertex colours. COLOR.a says what a vertex is made of: 0 glows, METAL shines, 1 is matte;
+## in between, WOOD, LEATHER and MASONRY get a texture painted by the shaders.
 ## CUSTOM0 holds two bones, the weight of the second one and the ambient occlusion.
 
+const FLAME := 0.15 # weapons
+const ICE := 0.4 # weapons
 const METAL := 0.7
+const LEATHER := 0.87
+const MASONRY := 0.93 # scenery
+const WOOD := 0.93 # weapons
 
 var verts := PackedVector3Array()
 var norms := PackedVector3Array()
@@ -16,6 +22,7 @@ var bone := 0
 var xf := Transform3D.IDENTITY
 var glow := false
 var metal := false
+var matter := 1.0
 
 
 func on(b: int) -> MeshKit:
@@ -27,7 +34,7 @@ func _v(p: Vector3, n: Vector3, c: Color) -> int:
 	verts.append(xf * p)
 	norms.append((xf.basis.inverse().transposed() * n).normalized())
 	var l := c.srgb_to_linear()
-	l.a = 0.0 if glow else METAL if metal else 1.0
+	l.a = 0.0 if glow else METAL if metal else matter
 	cols.append(l)
 	skin.append_array([bone * 8, bone * 8, 0, 255])
 	return verts.size() - 1

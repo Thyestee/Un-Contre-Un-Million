@@ -26,6 +26,23 @@ vec3 painted(vec3 c, float up, float ao, float grain_scale) {
 	return c * mix(vec3(0.30, 0.24, 0.38), vec3(1.0), ao);
 }
 
+// Courses of rough stones on any wall, for vertices marked as MASONRY.
+vec3 masonry(vec3 c, vec3 n) {
+	vec3 a = abs(n);
+	vec2 q = a.y > 0.6 ? v_wp.xz : vec2(a.x > a.z ? v_wp.z : v_wp.x, v_wp.y);
+	q += (vec2(cel_noise(v_wp * 1.3), cel_noise(v_wp * 1.3 + 20.0)) - 0.5) * 0.12;
+	q /= vec2(1.05, 0.52);
+	q.x += mod(floor(q.y), 2.0) * 0.5;
+	vec3 id = vec3(floor(q), 3.0);
+	vec2 f = abs(fract(q) - 0.5);
+	float gap = max((f.x - 0.465) * 2.0, f.y - 0.435) * 14.0;
+	float near = 1.0 - smoothstep(25.0, 80.0, v_vd);
+	c *= mix(1.0, 0.82 + 0.34 * cel_hash(id + 50.0), near);
+	c = mix(c, c * vec3(0.42, 0.40, 0.46), clamp(gap + 0.5, 0.0, 1.0) * near);
+	c = mix(c, c * vec3(0.78, 1.0, 0.62), smoothstep(0.55, 0.8, cel_noise(v_wp * 0.7)) * 0.6); // damp and moss
+	return c;
+}
+
 vec3 rim_light(vec3 n, vec3 v, float up) {
 	float rim = smoothstep(0.5, 0.95, 1.0 - max(dot(n, v), 0.0));
 	return vec3(0.34, 0.56, 0.95) * rim * (0.35 + 0.65 * smoothstep(-0.4, 0.8, up)) * 0.42;

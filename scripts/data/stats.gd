@@ -24,7 +24,7 @@ const TEXT := {
 	knock = "+%s %% recul infligé",
 	regen = "+%s %% vie par seconde",
 	jump = "+%s saut en l'air",
-	revive = "Vous relève %s fois, puis se brise",
+	revive = "Vous relève %s fois par expédition",
 	dash = "+%s esquive en réserve",
 	xp = "+%s %% expérience",
 	exec = "Achève les ennemis sous %s %% de vie",
@@ -53,6 +53,24 @@ const TEXT := {
 	meteors = "Le Météore tombe trois fois",
 	novatwice = "La Nova de glace frappe deux fois",
 	tempest = "La Tempête frappe deux fois plus",
+	vsburn = "+%s %% dégâts aux ennemis en feu",
+	vsfrost = "+%s %% dégâts aux ennemis gelés",
+	vgreen = "+%s %% dégâts aux gobelins et aux orcs",
+	vgiant = "+%s %% dégâts aux ogres",
+	vdead = "+%s %% dégâts aux squelettes et aux zombies",
+	emberstep = "L'esquive embrase son sillage (%s %% des dégâts)",
+	chill = "Être touché gèle tout autour de vous (dégâts ×%s)",
+	winter = "Le froid vous entoure et gèle les ennemis proches (+%s)",
+	spark = "Courir attire la foudre sur l'ennemi le plus proche (+%s)",
+	lowleech = "+%s %% de soins par ennemi tué sous la moitié de votre vie",
+	rooted = "Immobile : +%s %% dégâts, et vous encaissez mieux",
+	momentum = "En pleine course : +%s %% dégâts",
+	stomp = "Retomber d'un saut fait trembler le sol (dégâts ×%s)",
+	gold = "+%s %% d'or par ennemi tué",
+	goldwave = "Vague terminée : prime de %s %% de ses ennemis en or",
+	greed = "+%s %% dégâts par zéro de votre fortune (10, 100, 1 000…)",
+	wisp = "Tous les 20 ennemis tués, un feu follet frappe (+%s)",
+	harvest = "+%s %% dégâts par vague terminée de l'expédition",
 }
 
 
@@ -66,6 +84,8 @@ static func table() -> Dictionary:
 static func text(key: String, value: float) -> String:
 	var t: String = TEXT[key]
 	var n := ("%.1f" % value).trim_suffix(".0").replace(".", ",")
+	if value < 0.0:
+		t = t.trim_prefix("+")
 	return t % n if "%s" in t else t
 
 

@@ -1,6 +1,6 @@
 extends SceneTree
 ## Turntable for the baked models, one picture per call:
-##   godot --path . -s tests/viewer.gd -- out.png [ids] [state.progress] [yaw] [far]
+##   godot --path . -s tests/viewer.gd -- out.png [ids] [state.progress] [yaw] [far|near] [status bits: 1 burning, 2 frozen, 4 blessed]
 ## `ids` can also be weapon types.
 
 func _init() -> void:
@@ -8,7 +8,8 @@ func _init() -> void:
 	var ids: PackedStringArray = a[1].split(",") if a.size() > 1 else PackedStringArray(range(14))
 	var state := float(a[2]) if a.size() > 2 else 2.3
 	var yaw := float(a[3]) if a.size() > 3 else 25.0
-	var far := "_far" if a.size() > 4 else ""
+	var far := "_far" if a.size() > 4 and a[4] == "far" else ""
+	var bits := float(a[5]) if a.size() > 5 else 0.0
 	root.size = Vector2i(1800, 1000)
 	var env := WorldEnvironment.new()
 	env.environment = Look.environment()
@@ -34,7 +35,7 @@ func _init() -> void:
 		@warning_ignore("integer_division")
 		var at := Vector3(((i % cols) - (cols - 1) / 2.0) * 1.35, (rows - 1 - i / cols) * 1.25, 0)
 		mm.set_instance_transform(0, Transform3D(Basis(Vector3.UP, PI + deg_to_rad(yaw)).scaled(Vector3.ONE * k), at))
-		mm.set_instance_custom_data(0, Color(0.9, state, 0, 0.5))
+		mm.set_instance_custom_data(0, Color(0.9, state, bits, 0.5))
 		var mat := ShaderMaterial.new()
 		mat.shader = load("res://shaders/enemy.gdshader")
 		mat.set_shader_parameter("pose", d.pose)

@@ -20,6 +20,8 @@ var _hitmark := 0.0
 var _shown_gold := 0.0
 var _hp_ghost := 1.0
 var _xp := 0.0
+var _cd_was := 0.0 # technique: share still to recharge, one frame ago
+var _ready_t := 0.0 # flash of the ring when it is back
 var _note := ""
 var _note_t := 0.0
 
@@ -52,6 +54,12 @@ func _process(delta: float) -> void:
 	_banner_t -= delta
 	_streak_t -= delta
 	_note_t -= delta
+	_ready_t -= delta
+	var cd := arsenal.special_ratio()
+	if cd <= 0.0 and _cd_was > 0.0 and in_wave:
+		_ready_t = 0.45
+		Sfx.play("click", 1.8, -12.0)
+	_cd_was = cd
 	var xp := G.xp / Perks.need(G.level)
 	_xp = xp if xp < _xp else lerpf(_xp, xp, minf(delta * 8.0, 1.0))
 	_hitmark -= delta
@@ -141,6 +149,9 @@ func _draw() -> void:
 				draw_line(c + e * 11, c + e * 21, UiKit.INK, 5.0)
 				draw_line(c + e * 12, c + e * 20, UiKit.GOLD, 2.5)
 
+	if player.alive and in_wave:
+		_recharge(c)
+
 	const EDGE := 36.0
 	var low := s.y - EDGE
 	# Bottom left: level, health, dashes
@@ -183,6 +194,25 @@ func _draw() -> void:
 		_text(c + Vector2(0, -124), _banner_sub, 26, Color(UiKit.GOLD, a), HORIZONTAL_ALIGNMENT_CENTER)
 	if G.args.has("fps"):
 		_text(Vector2(EDGE, 130), "%d i/s  %d ennemis présents" % [Engine.get_frames_per_second(), horde.alive], 20, UiKit.GREEN)
+
+
+## Ring around the crosshair: fills up as the technique recharges, then flashes and fades to a thin line.
+func _recharge(c: Vector2) -> void:
+	const R := 27.0
+	var k := 1.0 - arsenal.special_ratio()
+	if k < 1.0:
+		draw_arc(c, R, 0.0, TAU, 48, Color(UiKit.INK, 0.55), 7.0, true)
+		draw_arc(c, R, 0.0, TAU, 48, Color(UiKit.PAPER, 0.18), 3.5, true)
+		draw_arc(c, R, -PI / 2.0, -PI / 2.0 + TAU * k, 48, UiKit.SOUL.lerp(Color.WHITE, 0.15), 3.5, true)
+		var left: float = arsenal.special_cd[player.slot]
+		if left > 0.95:
+			_text(c + Vector2(0, R + 26), "%d" % ceili(left), 18, Color(UiKit.SOUL, 0.9), HORIZONTAL_ALIGNMENT_CENTER)
+		return
+	draw_arc(c, R, 0.0, TAU, 48, Color(UiKit.INK, 0.35), 4.0, true)
+	draw_arc(c, R, 0.0, TAU, 48, Color(UiKit.SOUL, 0.6), 1.6, true)
+	if _ready_t > 0.0:
+		var f := _ready_t / 0.45
+		draw_arc(c, R + (1.0 - f) * 20.0, 0.0, TAU, 48, Color(Color.WHITE.lerp(UiKit.SOUL, 1.0 - f), f), 1.0 + 6.0 * f, true)
 
 
 ## Points at the closest enemy when few are left or when they are far away.

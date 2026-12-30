@@ -121,8 +121,13 @@ static func roll(ilvl: int, luck: float, roll_bonus: float, rng: RandomNumberGen
 	return weapon
 
 
-static func starter() -> Dictionary:
-	return {type = "epee", q = 0, ilvl = 1, affixes = [], power = "", roll = 1.0, name = "Épée rouillée"}
+static func starter(level := 0, rng: RandomNumberGenerator = null) -> Dictionary:
+	if level <= 0:
+		return {type = "epee", q = 0, ilvl = 1, affixes = [], power = "", roll = 1.0, name = "Épée rouillée", starter = true}
+	var w := roll(1 + 3 * level, 0.0, 0.0, rng, "epee", level)
+	w.name = "Épée de lignée"
+	w.starter = true
+	return w
 
 
 ## Damage of one hit, before the player's bonuses.

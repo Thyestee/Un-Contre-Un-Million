@@ -19,6 +19,9 @@ var victories := 0
 var kills_by_class := PackedInt64Array()
 var mastery := {} # weapon type -> kills made with it
 var talents := {} # weapon type -> ranks, one row per specialisation
+var blessings := {} # sum of what was chosen at each prestige
+var boons := [] # blessings on offer since the last prestige, for boon_waves finished waves
+var boon_waves := 0
 
 # This run
 var wave := 1 # the wave to fight next
@@ -36,6 +39,11 @@ var perks := {}
 var pending := 0 # levels gained whose perk is still to be chosen
 var choices := [] # perks on offer: kept until one is taken, so that pausing never rerolls them
 
+var revived := 0 # times already raised from the dead without a relic
+var perk_rerolls := 0
+
+var _gold_rest := 0.0
+var _mastery_rest := 0.0
 var _checkpoint := {} # the run as it was when the current wave started
 
 var settings := {sens = 1.0, volume = 0.8, music = 0.5, fov = 100.0, horde = -1, fullscreen = false}
@@ -81,8 +89,9 @@ func spend(n: int) -> bool:
 	return true
 
 
+## The Œil du destin multiplies: it matters as much for a wooden chest as for a royal one.
 func luck(chest: Dictionary) -> float:
-	return chest.luck + 0.15 * lvl("destin")
+	return (1.0 + chest.luck) * (1.0 + 0.04 * lvl("destin") + blessings.get("chance", 0.0) / 100.0) - 1.0
 
 
 func chest_price(chest: Dictionary) -> int:
@@ -193,6 +202,8 @@ func buy_soul(id: String) -> bool:
 		return false
 	souls -= cost
 	soul_levels[id] = lvl(id) + 1
+	if wave == 1 and run_kills == 0: # the run has not really begun: what it starts with counts at once
+		_head_start(id, 1)
 	compute_stats()
 	save_game()
 	changed.emit()
@@ -205,9 +216,13 @@ func buy_soul(id: String) -> bool:
 func gain_kills(n: int, type: String) -> void:
 	total_kills += n
 	run_kills += n
-	add_gold(n) # one gold per enemy, always
+	_gold_rest += n * stats.gold / 100.0
+	add_gold(n + int(_gold_rest)) # one gold per enemy, always, plus the bonuses
+	_gold_rest -= int(_gold_rest)
 	var before := mastery_level(type)
-	mastery[type] = int(mastery.get(type, 0)) + n
+	_mastery_rest += n * 0.1 * lvl("instinct")
+	mastery[type] = int(mastery.get(type, 0)) + n + int(_mastery_rest)
+	_mastery_rest -= int(_mastery_rest)
 	if mastery_level(type) > before:
 		mastered.emit(type, mastery_level(type))
 	xp += n * (1.0 + stats.xp / 100.0)
@@ -233,6 +248,14 @@ func take_perk(id: String) -> void:
 	choices = []
 	compute_stats()
 	changed.emit()
+
+
+func reroll_perks() -> bool:
+	if perk_rerolls <= 0:
+		return false
+	perk_rerolls -= 1
+	choices = []
+	return true
 
 
 func mastery_level(type: String) -> int:
@@ -264,7 +287,7 @@ func forget(type: String) -> void:
 
 ## Remembers the run before a wave: leaving in the middle of it brings all this back.
 func checkpoint() -> void:
-	_checkpoint = {gold = gold, xp = xp, level = level, perks = perks.duplicate(), pending = pending, run_kills = run_kills, relics = relics.duplicate()}
+	_checkpoint = {revived = revived, perk_rerolls = perk_rerolls, gold = gold, xp = xp, level = level, perks = perks.duplicate(), pending = pending, run_kills = run_kills, relics = relics.duplicate()}
 
 
 func abandon_wave() -> void:
@@ -281,8 +304,14 @@ func waves_done() -> int:
 	return wave - 1
 
 
+## Gold paid for finishing the current wave.
+func wave_purse() -> int:
+	return roundi(Waves.count(wave) * stats.goldwave / 100.0 + 4.0 * lvl("solde") * wave)
+
+
 func wave_cleared() -> void:
 	_checkpoint = {}
+	add_gold(wave_purse())
 	wave += 1
 	best_wave = maxi(best_wave, waves_done())
 	rerolls = 0
@@ -295,19 +324,82 @@ func prestige(kept: Array) -> int:
 	var gain := Waves.souls(waves_done())
 	souls += gain
 	prestiges += 1
+	boon_waves = waves_done()
+	boons = []
+	var pool := Relics.BLESSINGS.keys()
+	for i in 3 if boon_waves > 0 else 0:
+		boons.append(pool.pop_at(rng.randi() % pool.size()))
 	reset_run(kept.slice(0, lvl("coffre")))
 	save_game()
 	changed.emit()
 	return gain
 
 
-func start_gold() -> int:
-	return 0 if lvl("bourse") == 0 else 20 * (int(pow(2, lvl("bourse"))) - 1)
+func boon_value(id: String) -> float:
+	return snappedf(Relics.BLESSINGS[id].per * boon_waves, 0.1)
+
+
+func bless(id: String) -> void:
+	if not id in boons:
+		return
+	blessings[id] = float(blessings.get(id, 0.0)) + boon_value(id)
+	boons = []
+	compute_stats()
+	save_game()
+	changed.emit()
+
+
+func start_gold(l := lvl("bourse")) -> int:
+	return 20 * (int(pow(2, l)) - 1)
+
+
+## What `n` more levels of an upgrade add to a run that is just starting.
+func _head_start(id: String, n: int) -> void:
+	if n <= 0:
+		return
+	var l := lvl(id)
+	match id:
+		"bourse": gold += start_gold(l) - start_gold(l - n)
+		"veteran": pending += n
+		"avis": perk_rerolls += 2 * n
+		"lignee":
+			for i in weapons.size():
+				if weapons[i].get("starter", false):
+					weapons[i] = Weapons.starter(l, rng)
+		"heritage":
+			for i in n:
+				var ids := Relics.LIST.keys().filter(func(r): return Relics.LIST[r].q <= 2 and int(relics.get(r, 0)) < maxi(Relics.LIST[r].get("max", 0), 1) or Relics.LIST[r].q <= 1 and not Relics.LIST[r].has("max"))
+				var pick: String = ids[rng.randi() % ids.size()]
+				relics[pick] = int(relics.get(pick, 0)) + 1
+		"etal": roll_offers()
+
+
+## Erases everything but the settings. The old save is kept aside, just in case.
+func reset_progress() -> void:
+	if persist and FileAccess.file_exists(SAVE_PATH):
+		DirAccess.copy_absolute(SAVE_PATH, SAVE_PATH + ".avant-reset")
+	souls = 0
+	soul_levels = {}
+	prestiges = 0
+	best_wave = 0
+	total_kills = 0
+	victories = 0
+	kills_by_class.fill(0)
+	mastery = {}
+	talents = {}
+	blessings = {}
+	boons = []
+	boon_waves = 0
+	reset_run([])
+	save_game()
+	changed.emit()
 
 
 func reset_run(kept: Array) -> void:
 	wave = 1
-	gold = start_gold()
+	gold = 0
+	for w in kept:
+		w.erase("starter")
 	weapons = [Weapons.starter()] + kept
 	equipped = [0, -1]
 	if not kept.is_empty():
@@ -321,8 +413,13 @@ func reset_run(kept: Array) -> void:
 	perks = {}
 	pending = 0
 	choices = []
+	revived = 0
+	perk_rerolls = 0
+	_gold_rest = 0.0
 	_checkpoint = {}
 	roll_offers()
+	for id in ["bourse", "veteran", "avis", "lignee", "heritage"]:
+		_head_start(id, lvl(id))
 	compute_stats()
 
 
@@ -338,9 +435,18 @@ func compute_stats(slot := 0) -> void:
 		if Relics.LIST.has(id):
 			for key in Relics.LIST[id].stats:
 				s[key] += Relics.LIST[id].stats[key] * relics[id]
-	for id in perks:
-		for key in Perks.LIST[id].stats:
-			s[key] += Perks.LIST[id].stats[key] * perks[id]
+	Perks.add_to(s, perks)
+	for id in soul_levels:
+		for key in Relics.SOULS[id].get("stats", {}):
+			s[key] += Relics.SOULS[id].stats[key] * soul_levels[id]
+	for id in blessings:
+		if id != "chance":
+			s[id] += blessings[id]
+	for m in Relics.MILESTONES:
+		if best_wave >= m[0]:
+			for key in m[2]:
+				s[key] += m[2][key]
+	s.revive = maxf(s.revive - revived, 0.0)
 	for key in Perks.PER_LEVEL:
 		s[key] += Perks.PER_LEVEL[key] * (level - 1)
 	var w := weapon(slot)
@@ -353,12 +459,9 @@ func compute_stats(slot := 0) -> void:
 			s[w.power] += 2.0
 		if Weapons.TYPES[w.type].get("guard", false): # short range means standing in the crowd
 			s.leech += Weapons.GUARD_LEECH
-	s.speed += 4.0 * lvl("souffle")
-	s.move += 4.0 * lvl("souffle")
-	s.area += 6.0 * lvl("ampleur")
 	# Souls multiply everything found during the run instead of just adding to it.
 	s.dmg_mult = (1.0 + s.dmg / 100.0) * (1.0 + 0.12 * lvl("force"))
-	s.max_hp = 100.0 * (1.0 + s.life / 100.0) * (1.0 + 0.12 * lvl("coeur"))
+	s.max_hp = 100.0 * maxf(1.0 + s.life / 100.0, 0.25) * (1.0 + 0.12 * lvl("coeur"))
 	s.area_mult = 1.0 + s.area / 100.0
 	s.reach_mult = 1.0 + s.reach / 100.0
 	s.special_mult = 1.0 + s.special / 100.0
@@ -377,11 +480,12 @@ func save_game() -> void:
 	if not persist:
 		return
 	var data := {
-		version = 2, souls = souls, soul_levels = soul_levels, prestiges = prestiges, best_wave = best_wave,
+		version = 3, souls = souls, soul_levels = soul_levels, prestiges = prestiges, best_wave = best_wave,
 		total_kills = total_kills, victories = victories, kills_by_class = Array(kills_by_class),
 		wave = wave, gold = gold, weapons = weapons, equipped = equipped, relics = relics, offers = offers,
 		rerolls = rerolls, run_seed = run_seed, run_kills = run_kills, settings = settings,
 		level = level, xp = xp, perks = perks, pending = pending, mastery = mastery, talents = talents,
+		blessings = blessings, boons = boons, boon_waves = boon_waves, revived = revived, perk_rerolls = perk_rerolls,
 	}
 	data.merge(_checkpoint, true) # a wave left unfinished starts over
 	# Write aside, then swap, so a crash can never leave half a save.
@@ -405,10 +509,17 @@ func load_game() -> void:
 
 
 func apply_save(data: Dictionary) -> void:
-	for key in ["souls", "prestiges", "best_wave", "total_kills", "victories", "wave", "gold", "rerolls", "run_seed", "run_kills", "level", "pending"]:
+	for key in ["souls", "prestiges", "best_wave", "total_kills", "victories", "wave", "gold", "rerolls", "run_seed", "run_kills", "level", "pending", "boon_waves", "revived", "perk_rerolls"]:
 		set(key, int(data.get(key, get(key))))
 	wave = clampi(wave, 1, Waves.LAST + 1)
-	soul_levels = data.get("soul_levels", {})
+	soul_levels = _known(data.get("soul_levels", {}), Relics.SOULS)
+	if data.has("version") and int(data.version) < 3 and soul_levels.has("destin"):
+		# The Œil du destin grows more slowly now: its souls are given back to be spent anew.
+		for l in int(soul_levels.destin):
+			souls += Relics.soul_cost("destin", l)
+		soul_levels.erase("destin")
+	blessings = _known(data.get("blessings", {}), Relics.BLESSINGS)
+	boons = data.get("boons", []).filter(func(id): return Relics.BLESSINGS.has(id))
 	relics = data.get("relics", {})
 	xp = float(data.get("xp", 0.0))
 	perks = _known(data.get("perks", {}), Perks.LIST)

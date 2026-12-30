@@ -22,7 +22,7 @@ var _chain_hit := {}
 var _booms := 0
 var _sparks := 0
 var _recent := PackedVector3Array()
-var _timers := {orbit = 0.0, storm = 0.0, nova = 0.0, meteor = 0.0}
+var _timers := {winter = 0.0, orbit = 0.0, storm = 0.0, nova = 0.0, meteor = 0.0}
 var _blades: Array[MeshInstance3D] = []
 var _swings := 0
 var _impact := 0.0 # a blow is on its way: the first hit it lands freezes time for an instant
@@ -66,7 +66,20 @@ func reset() -> void:
 
 func damage() -> float:
 	var rage: float = 1.0 + G.stats.rage / 100.0 if player.hp < G.stats.max_hp * 0.5 else 1.0
-	return Weapons.base_damage(player.weapon()) * G.stats.dmg_mult * rage
+	return Weapons.base_damage(player.weapon()) * G.stats.dmg_mult * rage * (1.0 + mood() / 100.0)
+
+
+## Bonus of the moment, in percent: standing firm, running, being rich, having come far.
+func mood() -> float:
+	var s: Dictionary = G.stats
+	var b := 0.0
+	if s.rooted > 0 and player.still > 0.8:
+		b += s.rooted
+	if s.momentum > 0 and player.running():
+		b += s.momentum
+	if s.greed > 0:
+		b += s.greed * (str(maxi(G.gold, 1)).length() - 1)
+	return b + s.harvest * G.waves_done()
 
 
 ## Stats of one strike. Rolls the elemental affixes.
@@ -111,8 +124,8 @@ func attack() -> void:
 	_cd = 1.0 / (t.rate * G.stats.speed_mult * player.frenzy())
 	_swings += 1
 	# The blow lands when the blade crosses the view, not on the click.
-	var wait: float = minf({arc = 0.12, slam = 0.2, line = 0.09}.get(t.shape, 0.0), _cd * 0.35)
-	player.view.swing(clampf(_cd * 0.95, 0.12, 0.7), wait)
+	var wait: float = minf({arc = 0.12, slam = 0.2, line = 0.09, bolt = 0.07, shot = 0.1 if t.has("blast") else 0.0}.get(t.shape, 0.0), _cd * 0.35)
+	player.view.swing(clampf(_cd * 0.95, 0.12, 0.8 if t.shape == "shot" else 0.7), wait)
 	var perfect: bool = G.stats.perfect > 0 and _swings % 4 == 0
 	after(wait, _strike.bind(t, perfect))
 	if t.shape in ["arc", "slam", "line"]:
@@ -171,12 +184,12 @@ func _strike(t: Dictionary, perfect := false) -> void:
 			Sfx.play("fire" if t.has("blast") else "shoot", 1.0, -2.0)
 		"spray":
 			horde.cone(eye - Vector3(0, 0.3, 0), dir, reach * area, t.angle * minf(sqrt(area), 2.5), h)
-			fx.frost(eye + player.cam.global_basis * Vector3(0.2, -0.2, -0.9), dir, reach * area)
+			fx.frost(player.view.muzzle(player.cam), dir, reach * area)
 			Sfx.play("ice", 1.0, 0.0, 0.08)
 		"bolt":
 			var end := eye + dir * reach
 			horde.line(eye, end, t.radius * area, h)
-			fx.bolt(eye + player.cam.global_basis * Vector3(0.24, -0.1, -0.9), end, Palette.GOLD.lightened(0.5), 0.7)
+			fx.bolt(player.view.muzzle(player.cam), end, Palette.GOLD.lightened(0.5), 0.7)
 			_chain = 2 + int(area) + int(G.stats.chain)
 			Sfx.play("zap")
 
@@ -248,7 +261,7 @@ func _shoot(s: Dictionary) -> void:
 	if s.kind != "axe":
 		s.trail = fx.trail(Palette.GOLD.lerp(Palette.RED, 0.3) if s.kind in ["fire", "bomb"] else Palette.BONE, 0.035 if s.kind == "arrow" else 0.16)
 		n.add_child(s.trail)
-	s.offset = player.cam.global_basis * Vector3(0.22, -0.16, -0.5)
+	s.offset = player.view.muzzle(player.cam) - s.pos
 	_shots[slot] = s
 
 
@@ -362,7 +375,7 @@ func special() -> void:
 	var area: float = G.stats.area_mult
 	var s: Dictionary = G.stats
 	special_cd[player.slot] = t.cd * s.cdr_mult
-	player.view.swing({marteau = 0.8, lance = 0.5}.get(type, 0.4), {marteau = 0.5, lance = 0.08}.get(type, 0.12), true)
+	player.view.swing({marteau = 0.8, lance = 0.5, arbalete = 0.9, arc = 0.6, feu = 0.65, givre = 0.8, foudre = 0.8}.get(type, 0.4), {marteau = 0.5, lance = 0.08, arc = 0.0, arbalete = 0.0}.get(type, 0.12), true)
 	var zone := place_radius()
 	var spot := aim_point(t.place[0]) if zone > 0.0 else Vector3.ZERO
 	match type:
@@ -384,7 +397,7 @@ func special() -> void:
 			for wave in 3 if s.aftershock > 0 else 1:
 				after(0.5 + wave * 0.45, func():
 					var p := player.position + Vector3(0, 0.5, 0)
-					horde.sphere(p, 8.5 * area, power(3.0 if wave == 0 else 1.5, 2.0, 2))
+					horde.sphere(p, 8.5 * area, power(3.0 if wave == 0 else 1.5, 2.0, 5))
 					for i in 3:
 						after(i * 0.08, fx.ring.bind(p, (4.0 + i * 2.3) * area))
 					fx.dust(p, 7.0 * area)
@@ -443,6 +456,55 @@ func dash_blast(mult: float) -> void:
 	horde.sphere(p, 3.6 * G.stats.area_mult, hit(mult, 2.0))
 	fx.blast(p, 2.6 * G.stats.area_mult)
 	Sfx.play("boom", 1.4, -5.0)
+
+
+## Explosions in the wake of the player: "Traînée de braise".
+func ember_step(mult: float) -> void:
+	for i in 5:
+		after(0.03 + i * 0.045, func():
+			var p := player.position + Vector3(0, 0.5, 0)
+			horde.sphere(p, 2.4 * G.stats.area_mult, hit(mult, 0.6, 1))
+			fx.blast(p, 1.5 * G.stats.area_mult))
+
+
+## Landing from a jump: "Chute du faucon".
+func stomp(mult: float) -> void:
+	var r: float = 4.2 * G.stats.area_mult
+	horde.sphere(player.position + Vector3(0, 0.5, 0), r, hit(1.4 * mult, 2.0, 5))
+	fx.ring(player.position, r)
+	fx.dust(player.position, r * 0.8)
+	player.jolt(4.0)
+	Sfx.play("slam", 1.2, -3.0, 0.1)
+
+
+## Cold bursting out of the player.
+func chill(r: float, mult: float) -> void:
+	r *= G.stats.area_mult
+	horde.sphere(player.position + Vector3(0, 0.8, 0), r, hit(mult, 0.4, 2))
+	fx.ring(player.position, r, Color("ffffff"), Color("7fd6ff"), 0.4)
+	Sfx.play("ice", 0.9, -8.0, 0.1)
+
+
+## Lightning on the nearest enemy: "Dynamo".
+func discharge() -> void:
+	if horde.near_dist > 40.0:
+		return
+	var p := _on_ground(player.position + horde.near_dir * horde.near_dist)
+	horde.sphere(p + Vector3(0, 0.8, 0), 2.8 * G.stats.area_mult, hit(1.5, 0.5, 3))
+	fx.strike(p, 2.8 * G.stats.area_mult)
+	Sfx.play("zap", 1.1, -5.0, 0.08)
+
+
+## Spirits of the dead striking the living: "Feux follets".
+func wisps(n: int) -> void:
+	for i in mini(n, 6):
+		after(0.15 + i * 0.11, func():
+			var p := _target()
+			var r: float = 2.6 * G.stats.area_mult
+			horde.sphere(p + Vector3(0, 0.8, 0), r, hit(1.2, 0.4))
+			fx.bolt(player.position + Vector3(0, 2.6, 0), p + Vector3(0, 0.8, 0), Color("c9a4ff"), 0.5)
+			fx.blast(p + Vector3(0, 0.8, 0), r * 0.7, Color("eadcff"), Color("8a5af0"), 0.3)
+			Sfx.play("soul", 1.6, -14.0, 0.1))
 
 
 func meteor(p: Vector3, r: float, mult: float) -> void:
@@ -520,7 +582,11 @@ func _process(delta: float) -> void:
 	_time += delta
 	_cd -= delta
 	_impact -= delta
-	horde.exec = G.stats.exec / 100.0
+	var st: Dictionary = G.stats
+	horde.exec = st.exec / 100.0
+	var green: float = 1.0 + st.vgreen / 100.0
+	var dead: float = 1.0 + st.vdead / 100.0
+	horde.harm = {race = [green, green, 1.0 + st.vgiant / 100.0, dead, dead], frozen = 1.0 + st.vsfrost / 100.0, burning = 1.0 + st.vsburn / 100.0}
 	_booms = 0
 	_sparks = 0
 	for i in 2:
@@ -566,6 +632,8 @@ func _process(delta: float) -> void:
 			Sfx.play("zap", 0.9, -5.0, 0.1)
 		if s.meteor > 0 and _tick("meteor", 6.0 / s.meteor, delta):
 			meteor(_target(), 5.5 * area, 3.2)
+	if s.winter > 0 and horde.near_dist < 6.0 * area and _tick("winter", 2.0, delta):
+		chill(4.0 + 0.8 * s.winter, 0.35 * s.winter)
 	if s.nova > 0 and horde.near_dist < 9.0 * area and _tick("nova", 5.0 / (0.5 + 0.5 * s.nova), delta):
 		nova(6.5 * area, 3.5)
 

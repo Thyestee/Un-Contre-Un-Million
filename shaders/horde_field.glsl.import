@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://djrdmgua2hkvb"
+path="res://.godot/imported/horde_field.glsl-1ec63c43abd2f9572b1f6e8d302936e2.res"
+
+[deps]
+
+source_file="res://shaders/horde_field.glsl"
+dest_files=["res://.godot/imported/horde_field.glsl-1ec63c43abd2f9572b1f6e8d302936e2.res"]
+
+[params]
+

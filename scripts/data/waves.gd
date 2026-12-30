@@ -4,6 +4,10 @@ class_name Waves
 const LAST := 50
 const FIRST_COUNT := 10
 const LAST_COUNT := 1_000_000
+const STAY := 5 # waves fought in a place before moving on
+
+# Who likes it where: goblins, orcs, ogres, skeletons, zombies.
+const LOCALS := [[1.0, 1.0, 1.0, 1.0, 1.0], [0.5, 0.5, 0.8, 2.4, 2.0], [1.8, 0.7, 0.6, 0.8, 1.8], [1.0, 1.7, 1.3, 1.0, 0.8]]
 
 
 ## 10 enemies in wave 1, exactly 1,000,000 in wave 50. Growth is steepest at the start.
@@ -36,6 +40,27 @@ static func price_mult(wave: int) -> float:
 	return pow(count(mini(wave, LAST)) / float(FIRST_COUNT), 0.74)
 
 
+## The run moves on every five waves: the village first, the great city last, the rest shuffled.
+static func place(wave: int, run_seed: int) -> int:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([run_seed, "places"])
+	var trip: Array[int] = [Arena.VILLAGE]
+	while trip.size() < 8:
+		var bag := [Arena.CEMETERY, Arena.SEWER, Arena.CITY]
+		if trip.size() > 1:
+			bag.append(Arena.VILLAGE)
+		while not bag.is_empty():
+			var next: int = bag.pop_at(rng.randi() % bag.size())
+			if next == trip[-1]:
+				bag.append(next)
+				continue
+			trip.append(next)
+	trip.append(Arena.CEMETERY if trip[7] != Arena.CEMETERY else Arena.SEWER)
+	trip.append(Arena.CITY)
+	@warning_ignore("integer_division")
+	return trip[clampi((wave - 1) / STAY, 0, 9)]
+
+
 ## How many enemies of each class the wave holds. The sum is exactly count(wave).
 static func compose(wave: int, run_seed: int) -> PackedInt32Array:
 	var rng := RandomNumberGenerator.new()
@@ -61,9 +86,10 @@ static func compose(wave: int, run_seed: int) -> PackedInt32Array:
 
 	var total := count(wave)
 	var weights := 0.0
+	var locals: Array = LOCALS[place(wave, run_seed)]
 	var share := {}
 	for id in picked:
-		share[id] = Bestiary.LIST[id].weight * rng.randf_range(0.7, 1.4)
+		share[id] = Bestiary.LIST[id].weight * locals[Bestiary.LIST[id].race] * rng.randf_range(0.7, 1.4)
 		if Bestiary.LIST[id].wave == wave:
 			share[id] = maxf(share[id], 0.12)
 		weights += share[id]
