@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dx3xh1qcvxeap"
+path="res://.godot/imported/horde_projectiles.glsl-274512c5f1e95c89dc7258d2bda74c5e.res"
+
+[deps]
+
+source_file="res://shaders/horde_projectiles.glsl"
+dest_files=["res://.godot/imported/horde_projectiles.glsl-274512c5f1e95c89dc7258d2bda74c5e.res"]
+
+[params]
+

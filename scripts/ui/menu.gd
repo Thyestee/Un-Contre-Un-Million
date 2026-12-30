@@ -1,0 +1,206 @@
+class_name Menu
+extends Control
+## Title screen, pause, options, and the end-of-run screens.
+
+signal play
+signal resume
+signal quit_to_title
+signal settings_changed
+
+var _box: VBoxContainer
+var _dim: ColorRect
+var _back := Callable()
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	theme = UiKit.theme()
+	process_mode = PROCESS_MODE_ALWAYS
+	_dim = ColorRect.new()
+	_dim.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	add_child(_dim)
+	var c := CenterContainer.new()
+	c.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	add_child(c)
+	_box = UiKit.vbox(14)
+	_box.custom_minimum_size = Vector2(560, 0)
+	c.add_child(_box)
+	visible = false
+
+
+## Escape goes back one page. Handled here because this node keeps running while the game is paused.
+func _unhandled_key_input(event: InputEvent) -> void:
+	if visible and _back.is_valid() and event.pressed and not event.echo and event.physical_keycode == KEY_ESCAPE:
+		get_viewport().set_input_as_handled()
+		_back.call()
+
+
+func _page(dim: float) -> void:
+	_back = Callable()
+	UiKit.clear(_box)
+	_dim.color = Color(0.07, 0.05, 0.1, dim)
+	visible = true
+
+
+func _line(text: String, size: int, color := UiKit.PAPER, title := true) -> void:
+	var l := UiKit.label(text, size, color, title)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_box.add_child(l)
+
+
+func _button(text: String, action: Callable, color := Color("5b4a78"), size := 28) -> Button:
+	var b := UiKit.button(text, action, color, size)
+	b.custom_minimum_size = Vector2(0, 58)
+	_box.add_child(b)
+	return b
+
+
+func title() -> void:
+	_page(0.15)
+	_line("UN CONTRE", 74, UiKit.PAPER)
+	_line("UN MILLION", 122, UiKit.GOLD)
+	_line("Cinquante vagues. La dernière compte 1 000 000 d'ennemis.", 21, Color.WHITE)
+	var fresh := G.wave == 1 and G.prestiges == 0 and G.total_kills == 0
+	_button("Commencer" if fresh else "Continuer (vague %d)" % mini(G.wave, Waves.LAST), func(): play.emit(), UiKit.GOLD, 34)
+	_button("Commandes", func(): controls(title))
+	_button("Options", func(): options(title))
+	_button("Quitter", func(): get_tree().quit())
+	if not fresh:
+		_line("Record : vague %d    Prestiges : %d    Ennemis tués : %s" % [G.best_wave, G.prestiges, G.num(G.total_kills)], 20, UiKit.PAPER)
+
+
+func pause() -> void:
+	_page(0.6)
+	_back = func(): resume.emit()
+	_line("PAUSE", 80)
+	_button("Reprendre", func(): resume.emit(), UiKit.GOLD, 32)
+	_button("Commandes", func(): controls(pause))
+	_button("Options", func(): options(pause))
+	_button("Retour au titre", func(): quit_to_title.emit())
+	_line("Quitter pendant une vague la fait recommencer depuis le début.", 16, UiKit.MUTED, false)
+
+
+func controls(back: Callable) -> void:
+	_page(0.75)
+	_back = back
+	_line("COMMANDES", 64)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 40)
+	grid.add_theme_constant_override("v_separation", 8)
+	_box.add_child(grid)
+	for r in [
+		["%s %s %s %s" % [_key(KEY_W), _key(KEY_A), _key(KEY_S), _key(KEY_D)], "Se déplacer"], ["Souris", "Viser"], ["Clic gauche (maintenir)", "Attaquer"],
+		["Clic droit", "Technique de l'arme"], ["Maj", "Esquive (invulnérable)"], ["Espace", "Sauter (évite les ondes de choc)"],
+		["%s, molette, 1, 2" % _key(KEY_Q), "Changer d'arme"], ["Tab", "Campement, entre deux vagues"], ["Entrée", "Lancer la vague"], ["Échap", "Pause"]]:
+		grid.add_child(UiKit.label(r[0], 20, UiKit.GOLD))
+		grid.add_child(UiKit.label(r[1], 20))
+	_button("Retour", back)
+
+
+## Name of a key on the player's own keyboard layout (Z on AZERTY where QWERTY has W).
+static func _key(physical: Key) -> String:
+	if DisplayServer.get_name() == "headless":
+		return OS.get_keycode_string(physical)
+	return OS.get_keycode_string(DisplayServer.keyboard_get_label_from_physical(physical))
+
+
+func options(back: Callable) -> void:
+	_page(0.75)
+	_back = back
+	_line("OPTIONS", 64)
+	_slider("Sensibilité de la souris", "sens", 0.2, 3.0, 0.05)
+	_slider("Champ de vision", "fov", 70, 115, 1)
+	_slider("Volume général", "volume", 0, 1, 0.05)
+	_slider("Musique", "music", 0, 1, 0.05)
+	var row := UiKit.hbox()
+	_box.add_child(row)
+	var l := UiKit.label("Ennemis affichés à la fois", 20)
+	l.custom_minimum_size = Vector2(280, 0)
+	row.add_child(l)
+	var o := OptionButton.new()
+	o.size_flags_horizontal = SIZE_EXPAND_FILL
+	for n in G.HORDE_NAMES:
+		o.add_item(n)
+	o.selected = G.settings.horde
+	o.item_selected.connect(func(i):
+		G.settings.horde = i
+		settings_changed.emit())
+	row.add_child(o)
+	_line("Baissez ce réglage si le jeu ralentit. Il s'applique à la prochaine vague.", 15, UiKit.MUTED, false)
+	var full := UiKit.button("Plein écran : %s" % ("oui" if G.settings.fullscreen else "non"), func():
+		G.settings.fullscreen = not G.settings.fullscreen
+		settings_changed.emit()
+		options(back))
+	_box.add_child(full)
+	_button("Retour", func():
+		G.save_game()
+		back.call())
+
+
+func _slider(text: String, key: String, lo: float, hi: float, step: float) -> void:
+	var row := UiKit.hbox()
+	_box.add_child(row)
+	var l := UiKit.label(text, 20)
+	l.custom_minimum_size = Vector2(280, 0)
+	row.add_child(l)
+	var s := HSlider.new()
+	s.min_value = lo
+	s.max_value = hi
+	s.step = step
+	s.value = G.settings[key]
+	s.size_flags_horizontal = SIZE_EXPAND_FILL
+	s.size_flags_vertical = SIZE_SHRINK_CENTER
+	s.value_changed.connect(func(v):
+		G.settings[key] = v
+		settings_changed.emit())
+	row.add_child(s)
+
+
+## End of a run, or confirmation before a voluntary prestige. Lets the player pick the weapons to keep.
+func run_over(heading: String, color: Color, lines: Array, confirm: String, done: Callable, cancel := Callable()) -> void:
+	_page(0.78)
+	_line(heading, 86, color)
+	for t in lines:
+		_line(t, 24, Color.WHITE)
+	var keep := G.lvl("coffre")
+	var kept := []
+	if keep > 0 and not G.weapons.is_empty():
+		_line("Coffre ancestral : choisissez %d arme%s à garder" % [keep, "s" if keep > 1 else ""], 24, UiKit.SOUL)
+		var sorted := G.weapons.duplicate()
+		sorted.sort_custom(func(a, b): return Weapons.score(a) > Weapons.score(b))
+		var scroll := ScrollContainer.new()
+		scroll.custom_minimum_size = Vector2(1100, 330)
+		_box.add_child(scroll)
+		var row := UiKit.hbox()
+		scroll.add_child(row)
+		for w in sorted:
+			var v := UiKit.vbox(4)
+			v.add_child(UiKit.weapon_card(w))
+			var b := UiKit.button("Garder", func(): pass)
+			b.toggle_mode = true
+			b.add_theme_stylebox_override("pressed", UiKit.box(UiKit.GREEN.darkened(0.25)))
+			if kept.size() < keep:
+				kept.append(w)
+				b.set_pressed_no_signal(true)
+			b.toggled.connect(func(on):
+				if on and kept.size() >= keep:
+					b.set_pressed_no_signal(false)
+					Sfx.play("nope")
+				elif on: kept.append(w)
+				else: kept.erase(w))
+			v.add_child(b)
+			row.add_child(v)
+	_button(confirm, func(): done.call(kept), UiKit.SOUL.darkened(0.1), 32)
+	_back = cancel
+	if cancel.is_valid():
+		_button("Annuler", cancel)
+
+
+func message(heading: String, text: String) -> void:
+	_page(0.95)
+	_line(heading, 48, UiKit.RED)
+	var l := UiKit.label(text, 20)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_box.add_child(l)
+	_button("Quitter", func(): get_tree().quit())

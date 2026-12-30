@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dmu54iyxeh0ey"
+path="res://.godot/imported/horde_enemies.glsl-3e8c8b488839a999fe6892d2694eac23.res"
+
+[deps]
+
+source_file="res://shaders/horde_enemies.glsl"
+dest_files=["res://.godot/imported/horde_enemies.glsl-3e8c8b488839a999fe6892d2694eac23.res"]
+
+[params]
+

@@ -1,0 +1,99 @@
+// Shared by the three horde compute shaders. Layouts mirror scripts/horde/horde.gd.
+struct Enemy {
+	vec4 p; // position, yaw
+	vec4 v; // velocity, hp
+	vec4 s; // state, time in state, cooldown, seed
+	vec4 m; // hit flash, last hit id, walk phase, poison/unused
+	vec4 e; // slow time, burn time, burn dps, second-last hit id
+	vec4 x; // locked direction xz, counter, extra lives
+};
+struct Shape {
+	vec4 a; // position, type (0 sphere, 1 cone, 2 line)
+	vec4 b; // direction or end point, radius / range
+	vec4 c; // damage, cos(half angle), knockback, element
+	vec4 d; // hit id, crit chance, crit multiplier, projectile slot (-1: none)
+};
+struct Proj {
+	vec4 p; // position, type
+	vec4 v; // velocity, time left
+	vec4 d; // damage, radius, target xz
+};
+struct ClassDef {
+	vec4 a; // hp, speed, radius, height
+	vec4 b; // damage, range, windup, cooldown
+	vec4 c; // scale, knockback resistance, area radius, unused
+};
+
+layout(set = 0, binding = 0, std140) uniform Params {
+	vec4 player; // feet position, radius
+	vec4 pvel;   // velocity, 1 if alive
+	vec4 timev;  // time, dt, frame, random seed
+	vec4 mult;   // hp, damage, speed, unused
+	vec4 spawnc; // inner radius, outer radius, shape count, obstacle count
+} P;
+layout(set = 0, binding = 1, std430) restrict readonly buffer ClassBuf { ClassDef defs[]; };
+layout(set = 0, binding = 2, std430) restrict buffer EnemyBuf { Enemy en[]; };
+layout(set = 0, binding = 3, std430) buffer OutBuf { uint o[]; };
+layout(set = 0, binding = 4, std430) buffer GridBuf { uint grid[]; };
+layout(set = 0, binding = 5, std430) buffer BuffBuf { uint buffs[]; };
+layout(set = 0, binding = 6, std430) restrict readonly buffer ShapeBuf { Shape shapes[]; };
+layout(set = 0, binding = 7, std430) restrict readonly buffer ObstacleBuf { vec4 obstacles[]; };
+layout(set = 0, binding = 8, std430) buffer ProjBuf { Proj proj[]; };
+
+const int GRID = 256;
+const uint CELL_CAP = 3u;
+const uint MAX_PROJ = 4096u;
+const float ARENA = 112.0;
+
+// Output buffer layout, in uints.
+const uint O_KILLED = 0u, O_PROJ_HEAD = 1u, O_EV = 2u, O_FRAME = 3u, O_HIT = 4u, O_FLAGS = 5u;
+const uint O_KX = 6u, O_KZ = 7u, O_FX = 8u, O_ALIVE = 9u, O_HITS = 10u, O_NEAR = 11u;
+const uint O_SPAWNED = 12u, O_KILLS = 32u, O_TARGET = 52u, O_SHAPE = 72u, O_EVENTS = 200u, O_FXS = 712u;
+const uint EV_CAP = 64u, FX_CAP = 32u;
+
+uint hash(uint x) {
+	x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;
+	return x;
+}
+uint rng;
+float rnd() { rng = hash(rng + 0x9e3779b9u); return float(rng >> 8) / 16777216.0; }
+
+// Same formula as terrain.gdshaderinc and Arena.ground().
+float ground(vec2 q) {
+	float h = 1.1 * sin(q.x * 0.045 + 1.3) * cos(q.y * 0.052) + 0.3 * sin(q.x * 0.11 + q.y * 0.07);
+	return h + smoothstep(112.0, 180.0, length(q)) * 26.0;
+}
+
+ivec2 cell_of(vec2 q) { return clamp(ivec2(floor(q)) + GRID / 2, ivec2(0), ivec2(GRID - 1)); }
+uint buff_cell(vec2 q) { ivec2 c = clamp(ivec2(floor(q / 8.0)) + 16, ivec2(0), ivec2(31)); return uint(c.y * 32 + c.x); }
+
+void put_event(uint base, uint n, vec3 pos, float value, float kind, float extra) {
+	uint k = base + n * 8u;
+	o[k] = floatBitsToUint(pos.x); o[k + 1u] = floatBitsToUint(pos.y); o[k + 2u] = floatBitsToUint(pos.z);
+	o[k + 3u] = floatBitsToUint(value); o[k + 4u] = floatBitsToUint(kind); o[k + 5u] = floatBitsToUint(extra);
+}
+void hit_event(vec3 pos, float value, float kind, float extra) {
+	uint n = atomicAdd(o[O_EV], 1u);
+	if (n < EV_CAP) put_event(O_EVENTS, n, pos, value, kind, extra);
+}
+// kinds: 1 slam, 2 explosion, 3 poison burst, 4 heal cast, 5 teleport, 6 ground impact
+void fx_event(vec3 pos, float radius, float kind) {
+	uint n = atomicAdd(o[O_FX], 1u);
+	if (n < FX_CAP) put_event(O_FXS, n, pos, radius, kind, 0.0);
+}
+
+// Only the strongest hit of a frame counts, so being surrounded stays survivable.
+void hit_player(float dmg, uint flags, vec2 push) {
+	if (P.pvel.w < 0.5) return;
+	atomicMax(o[O_HIT], uint(max(dmg * P.mult.y, 0.1) * 16.0));
+	atomicOr(o[O_FLAGS], flags);
+	atomicAdd(o[O_KX], uint(int(push.x * 256.0)));
+	atomicAdd(o[O_KZ], uint(int(push.y * 256.0)));
+}
+
+void spawn_proj(float type, vec3 pos, vec3 vel, float life, float dmg, float radius, vec2 target) {
+	uint n = atomicAdd(o[O_PROJ_HEAD], 1u) % MAX_PROJ;
+	proj[n].p = vec4(pos, type);
+	proj[n].v = vec4(vel, life);
+	proj[n].d = vec4(dmg, radius, target);
+}
