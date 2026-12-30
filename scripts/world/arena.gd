@@ -5,21 +5,22 @@ extends Node3D
 
 const RADIUS := 110.0
 
-const STONE := Color("9a948c")
-const STONE_D := Color("6f6a68")
-const WOOD := Color("8a5a2e")
-const WOOD_D := Color("5c3a20")
-const PLASTER := Color("ecdcb4")
-const ROOFS := [Color("c2452f"), Color("3f6f8f"), Color("b8762a"), Color("7a4a7f")]
-const LEAF := [Color("4f8f2e"), Color("6fa833"), Color("d98a2b"), Color("3f7a3a")]
+const STONE := Color("8f8a8c") # the scenery stays muted: colour is for what moves
+const STONE_D := Color("6d6870")
+const WOOD := Palette.WOOD
+const WOOD_D := Color("4d3429")
+const PLASTER := Color("d9cba8")
+const ROOFS := [Color("a84a38"), Color("4c6b80"), Color("a5713a"), Color("6b5273")]
 
 ## x, z, radius, height
 var obstacles := PackedVector4Array()
 
 var _kit := MeshKit.new()
 var _cel: ShaderMaterial
+var _ground_mat := ShaderMaterial.new()
 var _sails: Node3D
 var _rng := RandomNumberGenerator.new()
+var _copies := {} # model name -> transforms
 
 
 ## Same formula as shaders/terrain.gdshaderinc and shaders/horde_common.glslinc.
@@ -36,6 +37,9 @@ func _ready() -> void:
 	_props()
 	_mesh(_kit.commit(), _cel, true)
 	_scatter()
+	for what in _copies:
+		_multi(load("res://models/%s.res" % what), _copies[what], _cel, what != "pine")
+	_ground_mat.set_shader_parameter("contact", _contact())
 
 
 func _process(delta: float) -> void:
@@ -74,9 +78,27 @@ func _terrain() -> void:
 	arrays[Mesh.ARRAY_INDEX] = idx
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	var mat := ShaderMaterial.new()
-	mat.shader = preload("res://shaders/ground.gdshader")
-	_mesh(mesh, mat, false)
+	_ground_mat.shader = preload("res://shaders/ground.gdshader")
+	_mesh(mesh, _ground_mat, false)
+
+
+## Soft shadow at the foot of everything that stands on the ground, as a map of the whole field.
+func _contact() -> ImageTexture:
+	const N := 1024
+	const SPAN := 240.0
+	var data := PackedByteArray()
+	data.resize(N * N)
+	data.fill(255)
+	for o in obstacles:
+		var reach := o.z + 0.5 + minf(o.z, 2.0) * 0.6
+		var c := (Vector2(o.x, o.y) / SPAN + Vector2(0.5, 0.5)) * N
+		var r := ceili(reach / SPAN * N)
+		for j in range(maxi(int(c.y) - r, 0), mini(int(c.y) + r + 1, N)):
+			for i in range(maxi(int(c.x) - r, 0), mini(int(c.x) + r + 1, N)):
+				var d := (Vector2(i + 0.5, j + 0.5) - c).length() * SPAN / N
+				var k := 0.38 + 0.62 * smoothstep(o.z * 0.75, reach, d)
+				data[j * N + i] = mini(data[j * N + i], int(k * 255.0))
+	return ImageTexture.create_from_image(Image.create_from_data(N, N, false, Image.FORMAT_L8, data))
 
 
 func _at(x: float, z: float, yaw := 0.0, sink := 0.0) -> void:
@@ -108,7 +130,7 @@ func _props() -> void:
 		_rock(cos(a) * r, sin(a) * r, _rng.randf_range(0.9, 2.2))
 	for i in 6: # ruined chapel arches
 		_at(66 + (i % 3) * 5.0, -64 + floorf(i / 3.0) * 8.0, 0.0, 0.3)
-		_kit.tube(Vector3.ZERO, Vector3(0, 5.5 - i % 4, 0), 0.7, 0.6, STONE, 8)
+		_kit.tube(Vector3.ZERO, Vector3(0, 5.5 - i % 4, 0), 0.7, 0.6, STONE, 20)
 		_kit.box(Vector3(0, 0.3, 0), Vector3(1.9, 0.8, 1.9), STONE_D)
 		_block(66 + (i % 3) * 5.0, -64 + floorf(i / 3.0) * 8.0, 0.9, 4.0)
 	for i in 8: # banners on the square
@@ -119,11 +141,11 @@ func _props() -> void:
 
 func _well(x: float, z: float) -> void:
 	_at(x, z, 0.3)
-	_kit.tube(Vector3(0, -0.3, 0), Vector3(0, 1.0, 0), 1.3, 1.25, STONE, 12)
-	_kit.tube(Vector3(0, 1.0, 0), Vector3(0, 1.02, 0), 1.0, 1.0, Color("1d3a4a"), 12)
+	_kit.tube(Vector3(0, -0.3, 0), Vector3(0, 1.0, 0), 1.3, 1.25, STONE, 28)
+	_kit.tube(Vector3(0, 1.0, 0), Vector3(0, 1.02, 0), 1.0, 1.0, Color("1d3a4a"), 28)
 	for s in [-1.0, 1.0]:
-		_kit.tube(Vector3(1.1 * s, 0.9, 0), Vector3(1.1 * s, 2.9, 0), 0.1, 0.1, WOOD, 6)
-	_kit.tube(Vector3(-1.2, 2.5, 0), Vector3(1.2, 2.5, 0), 0.12, 0.12, WOOD_D, 7)
+		_kit.tube(Vector3(1.1 * s, 0.9, 0), Vector3(1.1 * s, 2.9, 0), 0.1, 0.1, WOOD, 12)
+	_kit.tube(Vector3(-1.2, 2.5, 0), Vector3(1.2, 2.5, 0), 0.12, 0.12, WOOD_D, 12)
 	_roof(Vector3(0, 2.8, 0), 3.0, 2.4, 1.0, ROOFS[0])
 	_block(x, z, 1.4, 1.2)
 
@@ -133,10 +155,16 @@ func _roof(c: Vector3, length: float, width: float, height: float, color: Color)
 	var t := Transform3D(Basis(Vector3.UP, PI / 2.0), c)
 	_kit.plate(PackedVector2Array([Vector2(-width / 2, 0), Vector2(width / 2, 0), Vector2(0, height)]), length, color, t, color)
 	_kit.plate(PackedVector2Array([Vector2(-width / 2 - 0.15, -0.1), Vector2(0, height + 0.18), Vector2(width / 2 + 0.15, -0.1), Vector2(width / 2 - 0.15, -0.1), Vector2(0, height - 0.12), Vector2(-width / 2 + 0.15, -0.1)]), length + 0.35, color.darkened(0.3), t)
-	for i in 3: # rows of tiles
-		var f := 0.22 + i * 0.26
+	var rows := maxi(3, roundi(Vector2(width / 2, height).length() / 0.55))
+	var per := roundi(length / 0.6)
+	var lean := atan2(height, width / 2)
+	for i in rows: # overlapping tiles, each a slightly different shade
+		var f := (i + 0.35) / rows
 		for s in [-1.0, 1.0]:
-			_kit.box(c + Vector3(0, height * f + 0.03, s * width / 2 * (1.0 - f)), Vector3(length * 1.01, 0.07, 0.1), color.lightened(0.12))
+			for j in per + i % 2:
+				var x := (j + 0.5 - (per + i % 2) / 2.0) * length / per
+				_kit.box(c + Vector3(x, height * f + 0.1, s * width / 2 * (1.0 - f)), Vector3(length / per * 0.96, 0.1, 0.62), color.lerp(Palette.INK if _rng.randf() < 0.5 else Palette.BONE, _rng.randf() * 0.12), Basis(Vector3.RIGHT, s * (lean - 0.1)), 0.05)
+	_kit.tube(c + Vector3(-length / 2 - 0.2, height + 0.14, 0), c + Vector3(length / 2 + 0.2, height + 0.14, 0), 0.17, 0.17, color.darkened(0.2), 12)
 
 
 func _house(x: float, z: float, yaw: float, roof: Color, big: bool) -> void:
@@ -156,11 +184,11 @@ func _house(x: float, z: float, yaw: float, roof: Color, big: bool) -> void:
 		for e in [-1.0, 1.0]: # cross braces
 			_kit.box(Vector3(w * 0.33 * e, 1.9, d / 2 * s), Vector3(0.18, 1.9, 0.14), WOOD_D, Basis(Vector3.BACK, 0.6 * e))
 			_kit.glow = true
-			_kit.box(Vector3(w * 0.27 * e, h - 0.1 if big else 3.35, d / 2 * s), Vector3(0.8, 0.8, 0.12), Color("ffd36b"))
+			_kit.box(Vector3(w * 0.27 * e, h - 0.1 if big else 3.35, d / 2 * s), Vector3(0.8, 0.8, 0.12), Color("ffc766"))
 			_kit.glow = false
 			_kit.box(Vector3(w * 0.27 * e, h - 0.1 if big else 3.35, d / 2 * s), Vector3(0.08, 0.85, 0.2), WOOD_D)
 	_kit.box(Vector3(0, 1.7, d / 2 + 0.05), Vector3(1.3, 2.3, 0.18), WOOD)
-	_kit.ball(Vector3(0.4, 1.7, d / 2 + 0.17), Vector3.ONE * 0.08, Color("f2b632"), 6, 4)
+	_kit.ball(Vector3(0.4, 1.7, d / 2 + 0.17), Vector3.ONE * 0.08, Palette.GOLD, 12, 8)
 	_roof(Vector3(0, 0.6 + h, 0), w + 1.2, d + 1.6, 3.2, roof)
 	_kit.box(Vector3(w * 0.3, h + 2.6, -0.9), Vector3(0.8, 2.6, 0.8), STONE)
 	_block(x, z, 4.3, h)
@@ -168,8 +196,8 @@ func _house(x: float, z: float, yaw: float, roof: Color, big: bool) -> void:
 
 func _tower(x: float, z: float, r: float, h: float, roof: bool) -> void:
 	_at(x, z, 0.0, 0.6)
-	_kit.tube(Vector3.ZERO, Vector3(0, h, 0), r, r * 0.86, STONE, 14)
-	_kit.tube(Vector3(0, h - 0.4, 0), Vector3(0, h + 0.5, 0), r * 1.05, r * 1.08, STONE_D, 14)
+	_kit.tube(Vector3.ZERO, Vector3(0, h, 0), r, r * 0.86, STONE, 32)
+	_kit.tube(Vector3(0, h - 0.4, 0), Vector3(0, h + 0.5, 0), r * 1.05, r * 1.08, STONE_D, 32)
 	for i in 9:
 		var a := TAU * i / 9.0
 		_kit.box(Vector3(cos(a) * r, h + 0.9, sin(a) * r), Vector3(0.9, 0.9, 0.9), STONE_D, Basis(Vector3.UP, -a))
@@ -179,24 +207,24 @@ func _tower(x: float, z: float, r: float, h: float, roof: bool) -> void:
 		var rr := lerpf(r, r * 0.86, y / h)
 		_kit.box(Vector3(cos(a) * rr, y, sin(a) * rr), Vector3(0.18, 0.35, 0.8), STONE.darkened(_rng.randf_range(0.05, 0.25)), Basis(Vector3.UP, -a))
 	if roof:
-		_kit.tube(Vector3(0, h + 0.6, 0), Vector3(0, h + 6.0, 0), r * 1.0, 0.0, ROOFS[1], 14)
-		_kit.tube(Vector3(0, h + 5.8, 0), Vector3(0, h + 7.4, 0), 0.06, 0.05, WOOD_D, 5)
+		_kit.tube(Vector3(0, h + 0.6, 0), Vector3(0, h + 6.0, 0), r * 1.0, 0.0, ROOFS[1], 32)
+		_kit.tube(Vector3(0, h + 5.8, 0), Vector3(0, h + 7.4, 0), 0.06, 0.05, WOOD_D, 12)
 		_kit.plate(PackedVector2Array([Vector2(0, 0), Vector2(1.6, 0.35), Vector2(0, 0.8)]), 0.05, ROOFS[0], Transform3D(Basis.IDENTITY, Vector3(0, h + 6.5, 0)))
 	_block(x, z, r + 0.1, h)
 
 
 func _windmill(x: float, z: float) -> void:
 	_at(x, z, 0.0, 0.6)
-	_kit.tube(Vector3.ZERO, Vector3(0, 11, 0), 4.0, 2.6, PLASTER, 12)
-	_kit.tube(Vector3(0, 11, 0), Vector3(0, 14, 0), 3.0, 0.2, ROOFS[0], 12)
+	_kit.tube(Vector3.ZERO, Vector3(0, 11, 0), 4.0, 2.6, PLASTER, 28)
+	_kit.tube(Vector3(0, 11, 0), Vector3(0, 14, 0), 3.0, 0.2, ROOFS[0], 28)
 	_kit.box(Vector3(0, 1.5, 3.7), Vector3(1.4, 2.8, 0.5), WOOD)
 	var sails := MeshKit.new()
-	sails.tube(Vector3(0, 0, -1.4), Vector3(0, 0, 0.4), 0.3, 0.3, WOOD_D, 7)
+	sails.tube(Vector3(0, 0, -1.4), Vector3(0, 0, 0.4), 0.3, 0.3, WOOD_D, 12)
 	for i in 4:
 		var b := Basis(Vector3.BACK, TAU * i / 4.0)
 		sails.xf = Transform3D(b, Vector3.ZERO)
 		sails.box(Vector3(0, 3.6, 0.2), Vector3(0.2, 7.2, 0.15), WOOD_D)
-		sails.box(Vector3(0.75, 4.2, 0.25), Vector3(1.3, 5.6, 0.06), Color("f1e7cf"))
+		sails.box(Vector3(0.75, 4.2, 0.25), Vector3(1.3, 5.6, 0.06), Palette.BONE.darkened(0.05))
 		for j in 5:
 			sails.box(Vector3(0.75, 1.7 + j * 1.25, 0.3), Vector3(1.4, 0.1, 0.08), WOOD_D)
 	_sails = _mesh(sails.commit(), _cel, true)
@@ -210,46 +238,47 @@ func _stall(x: float, z: float, yaw: float, color: Color) -> void:
 	_kit.box(Vector3(0, 1.13, 0), Vector3(3.2, 0.1, 1.3), WOOD_D)
 	for s in [-1.0, 1.0]:
 		for e in [-1.0, 1.0]:
-			_kit.tube(Vector3(1.5 * s, 0, 0.8 * e), Vector3(1.5 * s, 2.5 + 0.2 * e, 0.8 * e), 0.06, 0.06, WOOD_D, 5)
+			_kit.tube(Vector3(1.5 * s, 0, 0.8 * e), Vector3(1.5 * s, 2.5 + 0.2 * e, 0.8 * e), 0.06, 0.06, WOOD_D, 12)
 	for i in 6: # striped awning
-		_kit.box(Vector3(-1.45 + i * 0.58, 2.55, 0), Vector3(0.58, 0.07, 2.2), color if i % 2 else Color("f1e7cf"), Basis(Vector3.RIGHT, -0.13))
+		_kit.box(Vector3(-1.45 + i * 0.58, 2.55, 0), Vector3(0.58, 0.07, 2.2), color if i % 2 else Palette.BONE.darkened(0.05), Basis(Vector3.RIGHT, -0.13))
 	for i in 5:
-		_kit.ball(Vector3(-1.1 + i * 0.55, 1.3, 0.1), Vector3.ONE * 0.17, [Color("d9372c"), Color("f2b632"), Color("6fa833")][i % 3], 7, 5)
+		_kit.ball(Vector3(-1.1 + i * 0.55, 1.3, 0.1), Vector3.ONE * 0.17, [Palette.RED, Palette.GOLD, Palette.GREEN][i % 3], 14, 9)
 	_block(x, z, 1.7, 2.4)
 
 
+## Remembers one more copy of a model from models/.
+func _copy(what: String, x: float, z: float, s: float, sink := 0.0) -> void:
+	if not _copies.has(what):
+		_copies[what] = [] as Array[Transform3D]
+	var size := Vector3(s, s * _rng.randf_range(0.9, 1.1), s)
+	_copies[what].append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(size), Vector3(x, ground(x, z) - sink, z)))
+
+
 func _tree(x: float, z: float, s: float) -> void:
-	_at(x, z, _rng.randf() * TAU, 0.2)
-	var leaf: Color = LEAF[_rng.randi() % LEAF.size()]
-	_kit.tube(Vector3.ZERO, Vector3(0.1, 3.0, 0) * s, 0.42 * s, 0.24 * s, WOOD_D, 8, false)
-	_kit.tube(Vector3(0.1, 2.4, 0) * s, Vector3(0.9, 3.8, 0.3) * s, 0.16 * s, 0.1 * s, WOOD_D, 6, false)
-	for b in [[0, 4.6, 0, 1.9], [1.2, 4.0, 0.5, 1.2], [-1.1, 4.1, -0.4, 1.3], [0.1, 5.7, 0.3, 1.2], [0.1, 4.0, -1.2, 1.1]]:
-		_kit.ball(Vector3(b[0], b[1], b[2]) * s, Vector3(b[3], b[3] * 0.85, b[3]) * s, leaf.lightened(_rng.randf_range(0.0, 0.12)), 10, 7)
+	_copy("tree_%d" % (_rng.randi() % 3), x, z, s)
 	_block(x, z, 0.55 * s, 4.0)
 
 
 func _rock(x: float, z: float, s: float) -> void:
-	_at(x, z, _rng.randf() * TAU, 0.15)
-	_kit.ball(Vector3(0, 0.45, 0) * s, Vector3(1.0, 0.75, 0.8) * s, STONE, 6, 4)
-	_kit.ball(Vector3(0.7, 0.2, 0.3) * s, Vector3(0.5, 0.4, 0.5) * s, STONE_D, 5, 4)
+	_copy("rock_%d" % (_rng.randi() % 2), x, z, s, 0.1)
 	_block(x, z, 0.95 * s, s)
 
 
 func _banner(x: float, z: float, a: float, color: Color) -> void:
 	_at(x, z, -a + PI / 2.0)
-	_kit.tube(Vector3.ZERO, Vector3(0, 5.2, 0), 0.09, 0.07, WOOD_D, 6)
-	_kit.tube(Vector3(-0.75, 4.9, 0), Vector3(0.75, 4.9, 0), 0.05, 0.05, WOOD_D, 5)
+	_kit.tube(Vector3.ZERO, Vector3(0, 5.2, 0), 0.09, 0.07, WOOD_D, 12)
+	_kit.tube(Vector3(-0.75, 4.9, 0), Vector3(0.75, 4.9, 0), 0.05, 0.05, WOOD_D, 12)
 	_kit.plate(PackedVector2Array([Vector2(-0.65, 4.85), Vector2(0.65, 4.85), Vector2(0.65, 2.4), Vector2(0, 2.9), Vector2(-0.65, 2.4)]), 0.05, color, Transform3D(Basis.IDENTITY, Vector3(0, 0, 0.1)))
-	_kit.ball(Vector3(0, 4.0, 0.14), Vector3(0.3, 0.3, 0.05), Color("f2b632"), 8, 5)
+	_kit.ball(Vector3(0, 4.0, 0.14), Vector3(0.3, 0.3, 0.05), Palette.GOLD, 16, 10)
 	_block(x, z, 0.2, 4.0)
 
 
 func _castle() -> void:
 	_at(70, 158, 0.42, 3.0)
 	for t in [[-24, 0, 6, 28], [24, 0, 6, 28], [-10, 6, 5, 38], [10, 6, 5, 34], [0, 16, 8, 48]]:
-		_kit.tube(Vector3(t[0], 0, t[1]), Vector3(t[0], t[3], t[1]), t[2], t[2] * 0.92, STONE, 14)
-		_kit.tube(Vector3(t[0], t[3] - 1.5, t[1]), Vector3(t[0], t[3] + 1.0, t[1]), t[2] * 1.1, t[2] * 1.15, STONE_D, 14)
-		_kit.tube(Vector3(t[0], t[3] + 1.0, t[1]), Vector3(t[0], t[3] + t[2] * 2.6, t[1]), t[2] * 1.15, 0.0, ROOFS[1], 14)
+		_kit.tube(Vector3(t[0], 0, t[1]), Vector3(t[0], t[3], t[1]), t[2], t[2] * 0.92, STONE, 32)
+		_kit.tube(Vector3(t[0], t[3] - 1.5, t[1]), Vector3(t[0], t[3] + 1.0, t[1]), t[2] * 1.1, t[2] * 1.15, STONE_D, 32)
+		_kit.tube(Vector3(t[0], t[3] + 1.0, t[1]), Vector3(t[0], t[3] + t[2] * 2.6, t[1]), t[2] * 1.15, 0.0, ROOFS[1], 32)
 		for i in 3:
 			_kit.box(Vector3(t[0], t[3] * (0.45 + 0.17 * i), t[1] - t[2]), Vector3(1.0, 2.0, 0.6), Color("2b2734"))
 	_kit.box(Vector3(0, 9, 0), Vector3(48, 18, 4), STONE)
@@ -260,8 +289,8 @@ func _castle() -> void:
 
 func _scatter() -> void:
 	var log_kit := MeshKit.new()
-	log_kit.tube(Vector3(0, -1.0, 0), Vector3(0, 3.6, 0), 0.42, 0.4, WOOD, 7, false)
-	log_kit.tube(Vector3(0, 3.6, 0), Vector3(0, 4.5, 0), 0.4, 0.0, Color("c79a62"), 7, false)
+	log_kit.tube(Vector3(0, -1.0, 0), Vector3(0, 3.6, 0), 0.42, 0.4, WOOD, 10, false)
+	log_kit.tube(Vector3(0, 3.6, 0), Vector3(0, 4.5, 0), 0.4, 0.0, Color("a87f55"), 10, false)
 	var fence: Array[Transform3D] = []
 	var count := int(TAU * 115.0 / 0.86)
 	for i in count:
@@ -271,34 +300,35 @@ func _scatter() -> void:
 		fence.append(Transform3D(Basis(Vector3.UP, i * 1.7).scaled(Vector3(1, _rng.randf_range(0.85, 1.15), 1)), p))
 	_multi(log_kit.commit(), fence, _cel, true)
 
-	var pine := MeshKit.new()
-	pine.tube(Vector3(0, -0.5, 0), Vector3(0, 2.0, 0), 0.4, 0.35, WOOD_D, 6, false)
-	for i in 4:
-		pine.tube(Vector3(0, 1.4 + i * 1.9, 0), Vector3(0, 4.4 + i * 1.9, 0), 2.6 - i * 0.5, 0.0, LEAF[3].lightened(i * 0.05), 9)
-	var trees: Array[Transform3D] = []
+	for i in 60:
+		var q := Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(24, 108)
+		if minf(absf(q.x), absf(q.y)) > 8.0 and not solid(Vector3(q.x, ground(q.x, q.y) + 0.5, q.y)):
+			_copy("bush", q.x, q.y, _rng.randf_range(0.8, 1.5), 0.12)
 	for i in 420:
 		var a := _rng.randf() * TAU
 		var r := _rng.randf_range(121, 195)
 		var p := Vector3(cos(a) * r, 0, sin(a) * r)
 		if Vector2(p.x - 70, p.z - 150).length() < 38.0:
 			continue
-		p.y = ground(p.x, p.z)
-		trees.append(Transform3D(Basis(Vector3.UP, a * 7.0).scaled(Vector3.ONE * _rng.randf_range(0.8, 1.7)), p))
-	_multi(pine.commit(), trees, _cel, false)
+		_copy("pine", p.x, p.z, _rng.randf_range(0.8, 1.7))
 
 	var tuft := MeshKit.new()
-	for i in 4:
-		var b := Basis(Vector3.UP, i * 1.7)
-		var o := b * Vector3(0.09, 0, 0)
-		tuft.plate(PackedVector2Array([Vector2(-0.045, 0), Vector2(0.045, 0), Vector2(0.03 + 0.05 * (i % 2), 0.36 + 0.09 * i)]), 0.004, Color("6d9e2c") if i % 2 else Color("4f8425"), Transform3D(b, o))
+	for i in 5:
+		var b := Basis(Vector3.UP, i * 1.9) * Basis(Vector3.RIGHT, 0.12 + 0.05 * i)
+		var h := 0.3 + 0.07 * (i % 3) + 0.03 * i
+		var w := 0.035
+		tuft.plate(PackedVector2Array([Vector2(-w, 0), Vector2(w, 0), Vector2(w * 0.9 + 0.02, h * 0.55), Vector2(0.07, h), Vector2(-w * 0.5 + 0.02, h * 0.6)]), 0.004, Color("7c9a45") if i % 2 else Color("658a3c"), Transform3D(b, b * Vector3(0.09, 0, 0)))
 	var grass_mat := ShaderMaterial.new()
 	grass_mat.shader = _cel.shader
 	grass_mat.set_shader_parameter("wind", 0.18)
 	_multi(tuft.commit(), _spots(9000, 1.6), grass_mat, false)
-	for c in [Color("ffd84a"), Color("ff7a9a"), Color("f4f0ff")]:
+	for c in [Palette.GOLD.lerp(Palette.BONE, 0.3), Palette.RED.lerp(Palette.BONE, 0.5), Palette.BONE]:
 		var flower := MeshKit.new()
-		flower.tube(Vector3.ZERO, Vector3(0, 0.34, 0), 0.015, 0.012, Color("4f8425"), 4, false)
-		flower.ball(Vector3(0, 0.36, 0), Vector3(0.1, 0.05, 0.1), c, 6, 3)
+		flower.tube(Vector3.ZERO, Vector3(0, 0.34, 0), 0.015, 0.012, Palette.MOSS, 4, false)
+		for i in 5:
+			var d := Basis(Vector3.UP, TAU * i / 5.0) * Vector3(0.055, 0, 0)
+			flower.ball(Vector3(0, 0.345, 0) + d, Vector3(0.04, 0.012, 0.04), c, 8, 5)
+		flower.ball(Vector3(0, 0.355, 0), Vector3(0.028, 0.02, 0.028), Palette.GOLD.darkened(0.15), 8, 5)
 		_multi(flower.commit(), _spots(260, 1.3), grass_mat, false)
 
 

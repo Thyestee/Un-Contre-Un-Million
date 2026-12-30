@@ -5,11 +5,13 @@ extends Control
 signal play
 signal resume
 signal quit_to_title
+signal quit_game
 signal settings_changed
 
 var _box: VBoxContainer
 var _dim: ColorRect
 var _back := Callable()
+var _picks := [] # perks on offer, for keys 1 to 3
 
 
 func _ready() -> void:
@@ -33,10 +35,18 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if visible and _back.is_valid() and event.pressed and not event.echo and event.physical_keycode == KEY_ESCAPE:
 		get_viewport().set_input_as_handled()
 		_back.call()
+	elif visible and event.pressed and not event.echo and not _picks.is_empty():
+		var n: int = [KEY_1, KEY_2, KEY_3].find(event.physical_keycode)
+		if n < 0:
+			n = [KEY_KP_1, KEY_KP_2, KEY_KP_3].find(event.physical_keycode)
+		if n >= 0 and n < _picks.size():
+			get_viewport().set_input_as_handled()
+			_picks[n].call()
 
 
 func _page(dim: float) -> void:
 	_back = Callable()
+	_picks = []
 	UiKit.clear(_box)
 	_dim.color = Color(0.07, 0.05, 0.1, dim)
 	visible = true
@@ -64,7 +74,7 @@ func title() -> void:
 	_button("Commencer" if fresh else "Continuer (vague %d)" % mini(G.wave, Waves.LAST), func(): play.emit(), UiKit.GOLD, 34)
 	_button("Commandes", func(): controls(title))
 	_button("Options", func(): options(title))
-	_button("Quitter", func(): get_tree().quit())
+	_button("Quitter", func(): quit_game.emit())
 	if not fresh:
 		_line("Record : vague %d    Prestiges : %d    Ennemis tués : %s" % [G.best_wave, G.prestiges, G.num(G.total_kills)], 20, UiKit.PAPER)
 
@@ -91,7 +101,7 @@ func controls(back: Callable) -> void:
 	_box.add_child(grid)
 	for r in [
 		["%s %s %s %s" % [_key(KEY_W), _key(KEY_A), _key(KEY_S), _key(KEY_D)], "Se déplacer"], ["Souris", "Viser"], ["Clic gauche (maintenir)", "Attaquer"],
-		["Clic droit", "Technique de l'arme"], ["Maj", "Esquive (invulnérable)"], ["Espace", "Sauter (évite les ondes de choc)"],
+		["Clic droit", "Technique de l'arme (maintenir pour voir la zone au sol)"], ["Maj", "Esquive (invulnérable)"], ["Espace", "Sauter (évite les ondes de choc)"],
 		["%s, molette, 1, 2" % _key(KEY_Q), "Changer d'arme"], ["Tab", "Campement, entre deux vagues"], ["Entrée", "Lancer la vague"], ["Échap", "Pause"]]:
 		grid.add_child(UiKit.label(r[0], 20, UiKit.GOLD))
 		grid.add_child(UiKit.label(r[1], 20))
@@ -110,7 +120,7 @@ func options(back: Callable) -> void:
 	_back = back
 	_line("OPTIONS", 64)
 	_slider("Sensibilité de la souris", "sens", 0.2, 3.0, 0.05)
-	_slider("Champ de vision", "fov", 70, 115, 1)
+	_slider("Champ de vision", "fov", 80, 125, 1)
 	_slider("Volume général", "volume", 0, 1, 0.05)
 	_slider("Musique", "music", 0, 1, 0.05)
 	var row := UiKit.hbox()
@@ -155,6 +165,63 @@ func _slider(text: String, key: String, lo: float, hi: float, step: float) -> vo
 		G.settings[key] = v
 		settings_changed.emit())
 	row.add_child(s)
+
+
+## A level gained during a wave: pick one perk, with the mouse or keys 1 to 3.
+func level_up(choices: Array, done: Callable) -> void:
+	_page(0.62)
+	_line("NIVEAU %d" % G.level, 76, UiKit.GOLD)
+	_line("Choisissez un perk, valable jusqu'à la fin de l'expédition", 21, Color.WHITE, false)
+	_box.add_child(_gap(6))
+	var row := UiKit.hbox(18)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_box.add_child(row)
+	_picks = []
+	for i in choices.size():
+		var id: String = choices[i]
+		var p: Dictionary = Perks.LIST[id]
+		var q: Dictionary = Weapons.QUALITIES[p.q]
+		var b := Button.new()
+		b.focus_mode = FOCUS_NONE
+		b.custom_minimum_size = Vector2(290, 330)
+		b.add_theme_stylebox_override("normal", UiKit.card(q.color))
+		b.add_theme_stylebox_override("hover", UiKit.card(q.color, true))
+		b.add_theme_stylebox_override("pressed", UiKit.card(q.color, true))
+		var v := UiKit.vbox(7)
+		v.set_anchors_and_offsets_preset(PRESET_FULL_RECT, PRESET_MODE_MINSIZE, 18)
+		v.mouse_filter = MOUSE_FILTER_IGNORE
+		b.add_child(v)
+		var owned := int(G.perks.get(id, 0))
+		var most: int = p.get("max", 0)
+		var note := q.name as String
+		if owned > 0:
+			note += " · déjà ×%d" % owned
+		if most > 0:
+			note += " · max. %d" % most
+		for l in [UiKit.label(p.icon, 60), UiKit.label(p.name, 27, q.color.lightened(0.15), true), UiKit.label(note, 14, UiKit.MUTED), UiKit.label(Stats.describe(p.stats, 1.0, "\n"), 18)]:
+			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l.mouse_filter = MOUSE_FILTER_IGNORE
+			v.add_child(l)
+		v.add_child(UiKit.spacer())
+		var key := UiKit.label(str(i + 1), 20, UiKit.MUTED, true)
+		key.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		v.add_child(key)
+		var pick := func():
+			_picks = []
+			Sfx.play("reveal", 1.0 + 0.1 * p.q)
+			done.call(id)
+		b.pressed.connect(pick)
+		_picks.append(pick)
+		row.add_child(b)
+	if G.pending > 1:
+		_line("Encore %d niveau%s à répartir ensuite" % [G.pending - 1, "x" if G.pending > 2 else ""], 17, UiKit.MUTED, false)
+
+
+static func _gap(h: float) -> Control:
+	var c := Control.new()
+	c.custom_minimum_size = Vector2(0, h)
+	return c
 
 
 ## End of a run, or confirmation before a voluntary prestige. Lets the player pick the weapons to keep.
@@ -203,4 +270,4 @@ func message(heading: String, text: String) -> void:
 	var l := UiKit.label(text, 20)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_box.add_child(l)
-	_button("Quitter", func(): get_tree().quit())
+	_button("Quitter", func(): quit_game.emit())

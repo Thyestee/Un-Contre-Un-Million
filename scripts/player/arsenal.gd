@@ -3,6 +3,7 @@ extends Node3D
 ## Turns the equipped weapon, its affixes and the relics into attacks on the horde.
 
 const MAX_SHOTS := 64
+const HITSTOP := 2.0 / 60.0 # two frames
 
 var horde: Horde
 var fx: Fx
@@ -19,30 +20,34 @@ var _last_shock := 0.0
 var _chain := 0
 var _chain_hit := {}
 var _booms := 0
+var _sparks := 0
 var _recent := PackedVector3Array()
 var _timers := {orbit = 0.0, storm = 0.0, nova = 0.0, meteor = 0.0}
 var _blades: Array[MeshInstance3D] = []
-var _arc_meshes := {}
-var _shot_mats := {}
+var _swings := 0
+var _impact := 0.0 # a blow is on its way: the first hit it lands freezes time for an instant
+var _meshes := {}
+var _shot_mat := ShaderMaterial.new()
+
+var aiming := false # a technique is being placed on the ground
+var _cancelled := false
+var aim_pos := Vector3.ZERO
 
 
 func _ready() -> void:
 	horde.shot_hit.connect(_on_shot_hit)
 	horde.enemy_hit.connect(_on_enemy_hit)
 	horde.enemy_killed.connect(_on_enemy_killed)
-	for c in {arrow = Color("e8d9b0"), fire = Color("ff8a2a"), axe = Color("c3ced9"), bomb = Color("ffcf4a"), blade = Color("8fe9ff")}.keys():
-		var m := ShaderMaterial.new()
-		m.shader = preload("res://shaders/cel.gdshader")
-		_shot_mats[c] = m
+	_shot_mat.shader = preload("res://shaders/cel.gdshader")
 	var k := MeshKit.new()
 	k.glow = true
-	k.plate(PackedVector2Array([Vector2(-0.12, -0.5), Vector2(0.12, -0.5), Vector2(0.1, 0.5), Vector2(0, 0.75), Vector2(-0.1, 0.5)]), 0.05, Color("8fe9ff"))
-	k.box(Vector3(0, -0.52, 0), Vector3(0.45, 0.08, 0.1), Color("d9f9ff"))
+	k.plate(PackedVector2Array([Vector2(-0.12, -0.5), Vector2(0.12, -0.5), Vector2(0.1, 0.5), Vector2(0, 0.75), Vector2(-0.1, 0.5)]), 0.05, Palette.CYAN)
+	k.box(Vector3(0, -0.52, 0), Vector3(0.45, 0.08, 0.1), Palette.BONE)
 	var blade := k.commit()
 	for i in 8:
 		var n := MeshInstance3D.new()
 		n.mesh = blade
-		n.material_override = _shot_mats.blade
+		n.material_override = _shot_mat
 		n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		n.visible = false
 		add_child(n)
@@ -56,10 +61,12 @@ func reset() -> void:
 	_recent.clear()
 	special_cd = [0.0, 0.0]
 	_chain = 0
+	aiming = false
 
 
 func damage() -> float:
-	return Weapons.base_damage(player.weapon()) * G.stats.dmg_mult
+	var rage: float = 1.0 + G.stats.rage / 100.0 if player.hp < G.stats.max_hp * 0.5 else 1.0
+	return Weapons.base_damage(player.weapon()) * G.stats.dmg_mult * rage
 
 
 ## Stats of one strike. Rolls the elemental affixes.
@@ -70,8 +77,13 @@ func hit(mult := 1.0, knock_mult := 1.0, element := -1) -> Dictionary:
 		var burn: bool = randf() * 100.0 < G.stats.burn
 		var frost: bool = randf() * 100.0 < G.stats.frost
 		el = 4 if burn and frost else 1 if burn else 2 if frost else 0
-	return {damage = damage() * mult, knock = t.knock * knock_mult * (1.0 + G.stats.knock / 100.0), element = el,
+	return {damage = damage() * mult, knock = t.knock * knock_mult * (1.0 + G.stats.knock / 100.0), element = el + clampf(G.stats.burnp / 1000.0, 0.0, 0.99),
 		crit = G.stats.crit / 100.0, critd = 1.0 + G.stats.critd / 100.0}
+
+
+## Damage of a technique.
+func power(mult: float, knock_mult := 1.0, element := -1) -> Dictionary:
+	return hit(mult * G.stats.special_mult, knock_mult, element)
 
 
 func after(t: float, what: Callable) -> void:
@@ -96,94 +108,121 @@ func attack() -> void:
 	if _cd > 0.0:
 		return
 	var t: Dictionary = Weapons.TYPES[player.weapon().type]
-	_cd = 1.0 / (t.rate * G.stats.speed_mult)
-	player.play_swing(clampf(_cd * 0.95, 0.12, 0.6))
-	_strike(t)
+	_cd = 1.0 / (t.rate * G.stats.speed_mult * player.frenzy())
+	_swings += 1
+	# The blow lands when the blade crosses the view, not on the click.
+	var wait: float = minf({arc = 0.12, slam = 0.2, line = 0.09}.get(t.shape, 0.0), _cd * 0.35)
+	player.view.swing(clampf(_cd * 0.95, 0.12, 0.7), wait)
+	var perfect: bool = G.stats.perfect > 0 and _swings % 4 == 0
+	after(wait, _strike.bind(t, perfect))
+	if t.shape in ["arc", "slam", "line"]:
+		Sfx.play("swing", {arc = 1.3 if t.rate > 1.5 else 0.9, slam = 0.7, line = 1.6}[t.shape])
 	if randf() * 100.0 < G.stats.echo:
-		after(minf(0.12, _cd * 0.5), _strike.bind(t))
+		after(wait + minf(0.12, _cd * 0.5), _strike.bind(t, perfect))
 
 
-func _strike(t: Dictionary) -> void:
+func _strike(t: Dictionary, perfect := false) -> void:
 	var area: float = G.stats.area_mult
+	var reach: float = t.reach * G.stats.reach_mult
 	var eye := player.eye()
 	var dir := player.forward()
 	var color: Color = Weapons.QUALITIES[player.weapon().q].color
+	var h := hit(2.0 if perfect else 1.0)
+	if perfect:
+		h.crit = 1.0
+		color = Palette.GOLD
+	if t.shape in ["arc", "slam", "line"]:
+		_impact = 0.12
 	match t.shape:
 		"arc":
-			horde.cone(eye - Vector3(0, 0.4, 0), dir, t.reach * area, t.angle * minf(1.0 + (area - 1.0) * 0.3, 2.0), hit())
-			_slash(t.angle, t.reach * area, color)
-			Sfx.play("swing", 1.3 if t.rate > 1.5 else 0.9)
+			horde.cone(eye - Vector3(0, 0.4, 0), dir, reach * area, t.angle * minf(1.0 + (area - 1.0) * 0.3, 2.0), h)
+			_slash(t.angle, reach * area, color)
 		"slam":
-			after(0.12, func():
-				var p: Vector3 = player.position + player.flat_forward() * t.reach
-				p.y = Arena.ground(p.x, p.z) + 0.6
-				horde.sphere(p, t.radius * area, hit())
-				fx.ring(p, t.radius * area * 1.1)
-				player.shake = minf(player.shake + 0.25, 0.6)
-				Sfx.play("slam", 1.3))
-			Sfx.play("swing", 0.7)
+			var flat := player.flat_forward()
+			var p := _on_ground(player.position + flat * reach)
+			horde.sphere(p + Vector3(0, 0.6, 0), t.radius * area, h)
+			fx.ring(p, t.radius * area * 1.1)
+			fx.dust(p, t.radius * area)
+			player.jolt(5.0)
+			Sfx.play("slam", 1.3)
+			if G.stats.fracture > 0:
+				for i in 4:
+					after(0.05 + i * 0.05, func():
+						var q := _on_ground(p + flat * (2.5 + i * 2.6))
+						horde.sphere(q + Vector3(0, 0.6, 0), 2.2 * area, hit(0.8))
+						fx.ring(q, 2.2 * area)
+						fx.dust(q, 1.6 * area))
 		"line":
-			horde.line(eye - Vector3(0, 0.3, 0), eye + dir * t.reach * sqrt(area), t.radius * area, hit())
-			fx.bolt(eye + dir * 1.5 + player.cam.global_basis * Vector3(0.2, -0.25, 0), eye + dir * t.reach * sqrt(area), color.lightened(0.5), 0.25)
-			Sfx.play("swing", 1.6)
+			if G.stats.sweep > 0 and _swings % 3 == 0:
+				horde.cone(eye - Vector3(0, 0.4, 0), dir, reach * 0.7 * sqrt(area), 180.0, h)
+				_slash(170.0, reach * 0.7 * sqrt(area), color)
+				return
+			var tip := eye + dir * reach * sqrt(area)
+			horde.line(eye - Vector3(0, 0.3, 0), tip, t.radius * area, h)
+			fx.thrust(eye + dir * 1.6 + player.cam.global_basis * Vector3(0.16, -0.2, 0), tip, color)
 		"shot":
-			var n: int = t.get("shots", 1)
+			# An arrow or a bolt stops in the first body it meets, unless a talent says otherwise.
+			var n: int = t.get("shots", 1) + int(G.stats.shots)
+			var blast: float = t.get("blast", 2.4 if G.stats.boltblast > 0 and player.weapon().type == "arbalete" else 0.0)
 			for i in n:
-				var d := dir.rotated(Vector3.UP, (i - (n - 1) / 2.0) * 0.07)
-				_shoot({kind = "fire" if t.has("blast") else "arrow", dir = d, speed = t.speed, radius = t.radius * (1.0 + (area - 1.0) * 0.6),
-					pierce = 0 if t.has("blast") else int(t.pierce * area), blast = t.get("blast", 0.0) * area, hit = hit(), life = t.reach / t.speed})
+				var d := dir.rotated(Vector3.UP, (i - (n - 1) / 2.0) * (0.07 if n < 6 else 0.045))
+				_shoot({kind = "fire" if t.has("blast") else "arrow", dir = d, speed = t.speed, radius = t.radius, limit = 1 if blast > 0.0 else 1 + int(G.stats.pierce),
+					blast = blast * area, hit = h if i == 0 else hit(2.0 if perfect else 1.0), life = reach / t.speed})
 			Sfx.play("fire" if t.has("blast") else "shoot", 1.0, -2.0)
 		"spray":
-			horde.cone(eye - Vector3(0, 0.3, 0), dir, t.reach * area, t.angle * minf(sqrt(area), 2.5), hit())
-			for i in 2:
-				var q := eye + dir.rotated(Vector3.UP, randf_range(-0.35, 0.35)) * randf_range(2.5, t.reach * area)
-				q.y = maxf(q.y - randf() * 0.8, Arena.ground(q.x, q.z) + 0.3)
-				fx.blast(q, 0.55 * area, Color("f4fdff"), Color("7fd6ff"), 0.3)
+			horde.cone(eye - Vector3(0, 0.3, 0), dir, reach * area, t.angle * minf(sqrt(area), 2.5), h)
+			fx.frost(eye + player.cam.global_basis * Vector3(0.2, -0.2, -0.9), dir, reach * area)
 			Sfx.play("ice", 1.0, 0.0, 0.08)
 		"bolt":
-			var end: Vector3 = eye + dir * t.reach
-			horde.line(eye, end, t.radius * area, hit())
-			fx.bolt(eye + player.cam.global_basis * Vector3(0.32, -0.12, -0.9), end, Color("fff3a0"), 0.7)
-			_chain = 2 + int(area)
+			var end := eye + dir * reach
+			horde.line(eye, end, t.radius * area, h)
+			fx.bolt(eye + player.cam.global_basis * Vector3(0.24, -0.1, -0.9), end, Palette.GOLD.lightened(0.5), 0.7)
+			_chain = 2 + int(area) + int(G.stats.chain)
 			Sfx.play("zap")
 
 
+static func _on_ground(p: Vector3) -> Vector3:
+	return Vector3(p.x, Arena.ground(p.x, p.z), p.z)
+
+
 func _slash(angle: float, reach: float, color: Color) -> void:
-	if not _arc_meshes.has(angle):
-		_arc_meshes[angle] = Fx.arc_mesh(deg_to_rad(angle))
-	var side := player.swing_side()
+	if not _meshes.has(angle):
+		_meshes[angle] = Fx.arc_mesh(deg_to_rad(angle))
+	var side := player.view.side
 	var b := player.cam.global_basis * Basis(Vector3.BACK, 0.28 * side)
 	if side < 0:
 		b = b * Basis(Vector3.BACK, PI)
-	fx.slash(Transform3D(b, player.eye() - Vector3(0, 0.45, 0)), _arc_meshes[angle], reach, color)
+	fx.slash(Transform3D(b, player.eye() - Vector3(0, 0.45, 0)), _meshes[angle], reach, color)
 
 
 # --- Projectiles -------------------------------------------------------------------
 
 func _shot_mesh(kind: String) -> Mesh:
-	if not _arc_meshes.has(kind):
+	if not _meshes.has(kind):
 		var k := MeshKit.new()
 		match kind:
 			"arrow":
-				k.tube(Vector3(0, 0, 0.5), Vector3(0, 0, -0.4), 0.02, 0.02, Color("c79a62"), 5)
-				k.tube(Vector3(0, 0, -0.4), Vector3(0, 0, -0.62), 0.06, 0.0, Color("c3ced9"), 5)
-				k.box(Vector3(0, 0, 0.42), Vector3(0.14, 0.01, 0.18), Color("f1e7cf"))
+				k.tube(Vector3(0, 0, 0.5), Vector3(0, 0, -0.4), 0.016, 0.016, Palette.BONE.darkened(0.1), 8)
+				k.tube(Vector3(0, 0, -0.4), Vector3(0, 0, -0.62), 0.05, 0.0, Palette.STEEL.lightened(0.5), 8)
+				for i in 3:
+					k.box(Vector3(0, 0, 0.4), Vector3(0.12, 0.008, 0.18), Palette.RED if i == 0 else Palette.BONE, Basis(Vector3.BACK, PI * i / 3.0))
 			"fire":
 				k.glow = true
-				k.ball(Vector3.ZERO, Vector3.ONE * 0.24, Color("fff0a0"), 9, 6)
+				k.ball(Vector3.ZERO, Vector3.ONE * 0.24, Palette.GOLD.lightened(0.4), 16, 10)
 				for i in 5:
 					var a := TAU * i / 5.0
-					k.tube(Vector3(cos(a), sin(a), 0) * 0.14, Vector3(cos(a) * 0.1, sin(a) * 0.1, 0.75), 0.13, 0.0, Color("ff6a1a"), 5)
+					k.tube(Vector3(cos(a), sin(a), 0) * 0.14, Vector3(cos(a) * 0.1, sin(a) * 0.1, 0.75), 0.13, 0.0, Palette.GOLD.lerp(Palette.RED, 0.6), 9)
 			"axe":
-				k.tube(Vector3(0, -0.6, 0), Vector3(0, 0.6, 0), 0.05, 0.05, Color("8a5a2e"), 6)
+				k.tube(Vector3(0, -0.6, 0), Vector3(0, 0.6, 0), 0.045, 0.04, Palette.WOOD, 10)
 				for s in [-1.0, 1.0]:
-					k.plate(PackedVector2Array([Vector2(0.03 * s, 0.25), Vector2(0.6 * s, 0.05), Vector2(0.7 * s, 0.4), Vector2(0.55 * s, 0.75), Vector2(0.03 * s, 0.55)]), 0.08, Color("7a8696"), Transform3D.IDENTITY, Color("dfe8f2"))
+					k.metal = true
+					k.plate(PackedVector2Array([Vector2(0.03 * s, 0.28), Vector2(0.4 * s, 0.16), Vector2(0.62 * s, -0.02), Vector2(0.72 * s, 0.4), Vector2(0.62 * s, 0.82), Vector2(0.4 * s, 0.64), Vector2(0.03 * s, 0.52)]), 0.09, Palette.STEEL.lightened(0.2), Transform3D.IDENTITY, Palette.STEEL.lightened(0.65), 0.08)
 			"bomb":
-				k.tube(Vector3(0, 0, 0.6), Vector3(0, 0, -0.5), 0.05, 0.05, Color("8a5a2e"), 6)
+				k.tube(Vector3(0, 0, 0.6), Vector3(0, 0, -0.5), 0.04, 0.04, Palette.WOOD, 10)
 				k.glow = true
-				k.ball(Vector3(0, 0, -0.55), Vector3(0.17, 0.17, 0.25), Color("ff5a2a"), 8, 5)
-		_arc_meshes[kind] = k.commit()
-	return _arc_meshes[kind]
+				k.ball(Vector3(0, 0, -0.55), Vector3(0.17, 0.17, 0.25), Palette.RED.lightened(0.15), 14, 9)
+		_meshes[kind] = k.commit()
+	return _meshes[kind]
 
 
 func _shoot(s: Dictionary) -> void:
@@ -201,10 +240,14 @@ func _shoot(s: Dictionary) -> void:
 	s.age = 0.0
 	var n := MeshInstance3D.new()
 	n.mesh = _shot_mesh(s.kind)
-	n.material_override = _shot_mats[s.kind]
+	n.material_override = _shot_mat
 	n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(n)
 	s.node = n
+	horde.reset_slot(slot)
+	if s.kind != "axe":
+		s.trail = fx.trail(Palette.GOLD.lerp(Palette.RED, 0.3) if s.kind in ["fire", "bomb"] else Palette.BONE, 0.035 if s.kind == "arrow" else 0.16)
+		n.add_child(s.trail)
 	s.offset = player.cam.global_basis * Vector3(0.22, -0.16, -0.5)
 	_shots[slot] = s
 
@@ -251,14 +294,16 @@ func _fly(delta: float) -> void:
 			elif s.kind != "axe" or s.age > s.life * 6.0:
 				_drop_shot(slot)
 				continue
-		horde.line(from, s.pos, s.radius, s.hit if s.blast <= 0.0 else {damage = s.hit.damage * 0.25, element = s.hit.element}, s.id, slot)
+		horde.line(from, s.pos, s.radius, s.hit if s.blast <= 0.0 else {damage = s.hit.damage * 0.25, element = s.hit.element}, s.id, slot, s.limit)
 		var n: MeshInstance3D = s.node
 		n.position = s.pos + s.offset * exp(-s.age * 9.0)
+		n.visible = s.kind == "axe" or s.pos.distance_squared_to(player.position) > 6.0 # never in your face
 		if s.kind == "axe":
 			n.scale = Vector3.ONE * s.radius
 			n.rotation = Vector3(PI / 2.0, s.age * 22.0, 0)
 		elif s.vel.length() > 0.1:
 			n.basis = Basis.looking_at(s.vel, Vector3.UP if absf(s.vel.normalized().y) < 0.98 else Vector3.RIGHT)
+			s.trail.scale.z = s.speed * minf(s.age, 0.15) # fades out over 0.15 s
 
 
 func _on_shot_hit(slot: int, count: int) -> void:
@@ -269,81 +314,135 @@ func _on_shot_hit(slot: int, count: int) -> void:
 		# The GPU reports the contact two frames late: explode where it happened.
 		_explode(slot, s.pos - s.vel * minf(s.age, 0.03))
 	elif s.kind == "arrow":
-		s.pierce -= count
-		if s.pierce < 0:
+		s.limit -= count
+		if s.limit <= 0:
 			_drop_shot(slot)
 
 
-# --- Special attacks -----------------------------------------------------------------
+# --- Techniques ----------------------------------------------------------------------
 
 func special_ratio() -> float:
 	var t: Dictionary = Weapons.TYPES[player.weapon().type]
 	return clampf(special_cd[player.slot] / (t.cd * G.stats.cdr_mult), 0.0, 1.0)
 
 
+## Radius of the zone when the technique is aimed at the ground, 0 otherwise.
+func place_radius() -> float:
+	var t: Dictionary = Weapons.TYPES[player.weapon().type]
+	return t.place[1] * G.stats.area_mult if t.has("place") else 0.0
+
+
+## Right button. Techniques aimed at the ground show their zone while it is held and strike when it
+## is released (left click cancels); the others go off at once.
+func hold_special(held: bool, cancel: bool) -> void:
+	if place_radius() <= 0.0:
+		aiming = false
+		if held:
+			special()
+		return
+	if aiming:
+		if cancel:
+			aiming = false
+			_cancelled = true
+			_cd = maxf(_cd, 0.25)
+		elif not held:
+			aiming = false
+			special()
+	elif held and not _cancelled:
+		aiming = true
+	if not held:
+		_cancelled = false
+
+
 func special() -> void:
 	if special_cd[player.slot] > 0.0:
 		return
 	var type: String = player.weapon().type
+	var t: Dictionary = Weapons.TYPES[type]
 	var area: float = G.stats.area_mult
-	special_cd[player.slot] = Weapons.TYPES[type].cd * G.stats.cdr_mult
-	player.play_swing(0.45)
+	var s: Dictionary = G.stats
+	special_cd[player.slot] = t.cd * s.cdr_mult
+	player.view.swing({marteau = 0.8, lance = 0.5}.get(type, 0.4), {marteau = 0.5, lance = 0.08}.get(type, 0.12), true)
+	var zone := place_radius()
+	var spot := aim_point(t.place[0]) if zone > 0.0 else Vector3.ZERO
 	match type:
 		"epee":
-			for i in 4:
+			for i in 8 if s.whirl > 0 else 4:
 				after(i * 0.16, func():
 					var p := player.position + Vector3(0, 0.9, 0)
-					horde.sphere(p, 4.6 * area, hit(1.4))
-					fx.ring(p, 4.6 * area, Color("ffffff"), Weapons.QUALITIES[player.weapon().q].color, 0.25)
-					Sfx.play("swing", 1.1 + i * 0.1))
+					horde.sphere(p, 5.6 * area, power(1.4))
+					fx.ring(p, 5.6 * area, Palette.BONE, Weapons.QUALITIES[player.weapon().q].color, 0.25)
+					player.view.swing(0.2, 0.08)
+					Sfx.play("swing", 1.1 + i * 0.05))
 		"hache":
-			_shoot({kind = "axe", dir = player.forward(), speed = 27.0, radius = 1.3 * area, pierce = 0, blast = 0.0, hit = hit(2.2), life = 0.8})
+			for i in 3 if s.axes > 0 else 1:
+				var side: float = [0.0, -0.3, 0.3][i]
+				_shoot({kind = "axe", dir = player.forward().rotated(Vector3.UP, side), speed = 27.0, radius = 1.4 * area, limit = 0, blast = 0.0, hit = power(2.2), life = 0.8})
 			Sfx.play("swing", 0.6)
 		"marteau":
 			player.vel.y = 7.0
-			after(0.5, func():
-				var p := player.position + Vector3(0, 0.5, 0)
-				horde.sphere(p, 8.5 * area, hit(3.0, 2.0, 2))
-				for i in 3:
-					after(i * 0.08, fx.ring.bind(p, (4.0 + i * 2.3) * area))
-				player.shake = 1.0
-				Sfx.play("slam", 0.7, 4.0))
+			for wave in 3 if s.aftershock > 0 else 1:
+				after(0.5 + wave * 0.45, func():
+					var p := player.position + Vector3(0, 0.5, 0)
+					horde.sphere(p, 8.5 * area, power(3.0 if wave == 0 else 1.5, 2.0, 2))
+					for i in 3:
+						after(i * 0.08, fx.ring.bind(p, (4.0 + i * 2.3) * area))
+					fx.dust(p, 7.0 * area)
+					player.jolt(8.0)
+					Sfx.play("slam", 0.7, 4.0))
 		"lance":
 			var d := player.flat_forward()
 			player.dash(d, 0.42)
 			var id := horde.new_id()
-			var h := hit(2.8, 2.0)
+			var h := power(2.8, 2.0)
 			for i in 9:
-				after(i * 0.05, func(): horde.sphere(player.position + d * 1.5 + Vector3(0, 0.9, 0), 2.4 * area, h, id))
-			fx.bolt(player.eye() - Vector3(0, 0.5, 0), player.eye() + d * 11.0 - Vector3(0, 0.5, 0), Color("fff3c4"), 0.8)
+				after(i * 0.05, func(): horde.sphere(player.position + d * 1.5 + Vector3(0, 0.9, 0), 2.6 * area, h, id))
+			if s.chargeblast > 0:
+				after(0.46, func():
+					var p := player.position + d * 2.0 + Vector3(0, 0.8, 0)
+					horde.sphere(p, 5.5 * area, power(2.5, 3.0))
+					fx.blast(p, 4.5 * area)
+					fx.ring(p, 5.5 * area)
+					Sfx.play("boom"))
+			fx.thrust(player.eye() - Vector3(0, 0.5, 0), player.eye() + d * 12.0 - Vector3(0, 0.5, 0), Palette.GOLD)
 		"arc":
-			var p := aim_point(45.0)
-			for i in 16:
+			for i in 32 if s.deluge > 0 else 16:
 				after(0.25 + i * 0.08, func():
-					var a := randf() * TAU
-					var q := p + Vector3(cos(a), 0, sin(a)) * randf() * 6.0 * area
-					q.y = Arena.ground(q.x, q.z)
-					horde.sphere(q + Vector3(0, 0.8, 0), 2.2 * area, hit(1.1))
-					fx.bolt(q + Vector3(1.5, 14, 1.0), q, Color("f1e7cf"), 0.16)
-					fx.ring(q, 1.6 * area, Color("fff3c4"), Color("c79a62"), 0.25)
+					var q := _scatter(spot, zone - 1.5)
+					horde.sphere(q + Vector3(0, 0.8, 0), 2.2 * area, power(0.8))
+					fx.thrust(q + Vector3(1.5, 14, 1.0), q, Palette.BONE, 0.2)
+					fx.ring(q, 1.6 * area, Palette.BONE, Palette.WOOD, 0.25)
 					Sfx.play("shoot", 1.4, -8.0))
 		"arbalete":
-			_shoot({kind = "bomb", dir = player.forward(), speed = 42.0, radius = 0.5, pierce = 0, blast = 6.0 * area, hit = hit(3.6, 3.0, 1), life = 1.4})
+			_shoot({kind = "bomb", dir = player.forward(), speed = 42.0, radius = 0.5, limit = 1, blast = 6.0 * area, hit = power(2.4, 3.0, 1), life = 1.4})
 			Sfx.play("shoot", 0.6)
 		"feu":
-			meteor(aim_point(50.0), 7.5 * area, 5.0)
+			meteor(spot, zone, 5.0)
+			if s.meteors > 0:
+				for i in 2:
+					after(0.35 * (i + 1), func(): meteor(_scatter(spot, zone * 0.7), zone * 0.8, 3.5))
 		"givre":
-			nova(9.0 * area, 9.0, 2)
+			for i in 2 if s.novatwice > 0 else 1:
+				after(i * 0.6, nova.bind(9.0 * area, 9.0, 2))
 		"foudre":
-			var p := aim_point(26.0)
-			for i in 14:
+			for i in 28 if s.tempest > 0 else 14:
 				after(i * 0.09, func():
-					var a := randf() * TAU
-					var q := p + Vector3(cos(a), 0, sin(a)) * randf() * 9.0 * area
-					q.y = Arena.ground(q.x, q.z)
-					horde.sphere(q + Vector3(0, 0.8, 0), 3.0 * area, hit(1.6))
+					var q := _scatter(spot, zone - 2.0)
+					horde.sphere(q + Vector3(0, 0.8, 0), 3.0 * area, power(1.6))
 					fx.strike(q, 3.0 * area)
 					Sfx.play("zap", 0.8, 0.0, 0.06))
+
+
+func _scatter(centre: Vector3, r: float) -> Vector3:
+	return _on_ground(centre + Vector3.RIGHT.rotated(Vector3.UP, randf() * TAU) * sqrt(randf()) * maxf(r, 0.5))
+
+
+## The dash of the "Percée explosive" perk.
+func dash_blast(mult: float) -> void:
+	var p := player.position + Vector3(0, 0.8, 0)
+	horde.sphere(p, 3.6 * G.stats.area_mult, hit(mult, 2.0))
+	fx.blast(p, 2.6 * G.stats.area_mult)
+	Sfx.play("boom", 1.4, -5.0)
 
 
 func meteor(p: Vector3, r: float, mult: float) -> void:
@@ -351,16 +450,16 @@ func meteor(p: Vector3, r: float, mult: float) -> void:
 	fx.ring(p, r, Color("ff3a1a"), Color("ff8a2a"), 0.6)
 	Sfx.play("fire", 0.5)
 	after(0.55, func():
-		horde.sphere(p + Vector3(0, 0.6, 0), r, hit(mult, 3.0, 1))
+		horde.sphere(p + Vector3(0, 0.6, 0), r, power(mult, 3.0, 1))
 		fx.blast(p, r * 0.9)
 		fx.ring(p, r * 1.2, Color("ffe27a"), Color("ff5a1f"))
-		player.shake = minf(player.shake + 0.4, 1.0)
+		player.jolt(7.0)
 		Sfx.play("boom", 0.8, 2.0))
 
 
 func nova(r: float, mult: float, element := -1) -> void:
 	var p := player.position + Vector3(0, 0.8, 0)
-	horde.sphere(p, r, hit(mult * 0.45, 4.0, element))
+	horde.sphere(p, r, power(mult * 0.45, 4.0, element))
 	var ice := element == 2
 	fx.ring(p, r * 1.05, Color("ffffff"), Color("7fd6ff") if ice else Color("ffd04a"), 0.45)
 	fx.ring(p, r * 0.7, Color("ffffff"), Color("4fb4ff") if ice else Color("ff9a3a"), 0.4)
@@ -369,8 +468,17 @@ func nova(r: float, mult: float, element := -1) -> void:
 
 # --- Relics and procs ------------------------------------------------------------------
 
-func _on_enemy_hit(pos: Vector3, _damage: float, _crit: bool) -> void:
+func _on_enemy_hit(pos: Vector3, _damage: float, crit: bool) -> void:
 	_remember(pos)
+	if _sparks < 6:
+		_sparks += 1
+		var away := (pos - player.position) * Vector3(1, 0, 1)
+		fx.sparks(pos, away.normalized(), 12 if crit else 6, Palette.GOLD if crit else Palette.BONE)
+	if _impact > 0.0:
+		_impact = 0.0
+		horde.frozen = HITSTOP
+		player.freeze = HITSTOP
+		player.jolt(4.0)
 	if _chain > 0:
 		_chain -= 1
 		horde.sphere(pos, 2.6 * G.stats.area_mult, hit(0.55, 0.3, 3))
@@ -411,7 +519,10 @@ func _target() -> Vector3:
 func _process(delta: float) -> void:
 	_time += delta
 	_cd -= delta
+	_impact -= delta
+	horde.exec = G.stats.exec / 100.0
 	_booms = 0
+	_sparks = 0
 	for i in 2:
 		special_cd[i] = maxf(special_cd[i] - delta, 0.0)
 	# Callbacks may queue more callbacks, so work on a copy.
@@ -425,6 +536,9 @@ func _process(delta: float) -> void:
 		else:
 			_later.append(e)
 	_fly(delta)
+	if aiming:
+		aim_pos = _on_ground(aim_point(Weapons.TYPES[player.weapon().type].place[0]))
+	fx.preview(aiming and player.alive, aim_pos, place_radius(), special_ratio())
 	if horde.total <= 0 or horde.finished() or not player.alive:
 		for b in _blades:
 			b.visible = false

@@ -6,7 +6,9 @@ signal launch
 signal prestige_asked
 signal closed
 
-const TABS := ["Marchand", "Coffres", "Arsenal", "Autel des âmes", "Bestiaire"]
+const TABS := ["Marchand", "Coffres", "Arsenal", "Maîtrises", "Autel des âmes", "Bestiaire"]
+const MASTERIES := 3
+const ALTAR := 4
 
 var tab := 0
 var after_run := false # opened right after a prestige: only a new run can follow
@@ -19,6 +21,7 @@ var _title: Label
 var _go: Button
 var _close: Button
 var _found := []
+var _mastery := ""
 
 
 func _ready() -> void:
@@ -76,6 +79,7 @@ func _ready() -> void:
 func show_camp(which := -1) -> void:
 	visible = true
 	_found = []
+	_mastery = G.weapon(0).type
 	_open(which if which >= 0 else tab)
 
 
@@ -97,6 +101,8 @@ func refresh() -> void:
 	else:
 		_go.text = "Le million est vaincu ! Passez par l'autel"
 		_go.disabled = true
+	var ready := Weapons.TYPES.keys().filter(func(t): return G.talent_points(t) > 0).size()
+	_tabs[3].text = TABS[3] + ("  +%d" % ready if ready > 0 else "")
 	for k in _tabs.size():
 		_tabs[k].set_pressed_no_signal(k == tab)
 		_tabs[k].add_theme_stylebox_override("pressed", UiKit.box(UiKit.RED))
@@ -105,8 +111,9 @@ func refresh() -> void:
 		0: _merchant()
 		1: _chests()
 		2: _arsenal()
-		3: _altar()
-		4: _bestiary()
+		3: _masteries()
+		4: _altar()
+		5: _bestiary()
 
 
 func _price_button(text: String, price: int, soul: bool, action: Callable) -> Button:
@@ -141,22 +148,29 @@ func _merchant() -> void:
 	v.add_child(row)
 	for i in G.offers.size():
 		row.add_child(_offer(i))
-	v.add_child(UiKit.label("Vos reliques", 26, UiKit.PAPER, true))
+	v.add_child(UiKit.label("Vos reliques et vos perks", 26, UiKit.PAPER, true))
 	var flow := HFlowContainer.new()
 	flow.add_theme_constant_override("h_separation", 8)
 	flow.add_theme_constant_override("v_separation", 8)
 	v.add_child(_scroll(flow))
-	if G.relics.is_empty():
+	for id in G.perks:
+		var k: Dictionary = Perks.LIST[id]
+		flow.add_child(_chip("%s %s ×%d" % [k.icon, k.name, G.perks[id]], "Perk : %s" % Stats.describe(k.stats), Weapons.QUALITIES[k.q].color))
+	if G.relics.is_empty() and G.perks.is_empty():
 		flow.add_child(UiKit.label("Aucune pour l'instant.", 18, UiKit.MUTED))
 	for id in G.relics:
 		var r: Dictionary = Relics.LIST[id]
-		var p := PanelContainer.new()
-		p.add_theme_stylebox_override("panel", UiKit.box(UiKit.PANEL_2, Weapons.QUALITIES[r.q].color, 3, 8, 10))
-		p.tooltip_text = "%s\n%s (par exemplaire)" % [r.name, r.text]
-		var l := UiKit.label("%s %s ×%d" % [r.icon, r.name, G.relics[id]], 17)
-		l.mouse_filter = MOUSE_FILTER_IGNORE
-		p.add_child(l)
-		flow.add_child(p)
+		flow.add_child(_chip("%s %s ×%d" % [r.icon, r.name, G.relics[id]], "%s\n%s (par exemplaire)" % [r.name, Stats.describe(r.stats)], Weapons.QUALITIES[r.q].color))
+
+
+func _chip(text: String, tip: String, color: Color) -> Control:
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", UiKit.box(UiKit.PANEL_2, color, 2, 8, 10))
+	p.tooltip_text = tip
+	var l := UiKit.label(text, 16)
+	l.mouse_filter = MOUSE_FILTER_IGNORE
+	p.add_child(l)
+	return p
 
 
 func _offer(i: int) -> Control:
@@ -169,7 +183,7 @@ func _offer(i: int) -> Control:
 	p.add_theme_stylebox_override("panel", UiKit.box(UiKit.PANEL_2.lerp(q.color, 0.12), q.color, 4, 10, 12))
 	var v := UiKit.vbox(5)
 	p.add_child(v)
-	for l in [UiKit.label(r.icon, 50), UiKit.label(r.name, 22, q.color, true), UiKit.label(q.name, 14, UiKit.MUTED), UiKit.label(r.text, 16)]:
+	for l in [UiKit.label(r.icon, 50), UiKit.label(r.name, 22, q.color, true), UiKit.label(q.name, 14, UiKit.MUTED), UiKit.label(Stats.describe(r.stats), 16)]:
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		v.add_child(l)
@@ -315,6 +329,119 @@ func _arsenal() -> void:
 		side.add_child(row)
 
 
+# --- Masteries -------------------------------------------------------------------
+
+func _masteries() -> void:
+	var h := UiKit.hbox(18)
+	_page.add_child(h)
+	var list := UiKit.vbox(6)
+	list.custom_minimum_size = Vector2(290, 0)
+	h.add_child(list)
+	for type in Weapons.TYPES:
+		var on: bool = type == _mastery
+		var b := Button.new()
+		b.focus_mode = FOCUS_NONE
+		b.custom_minimum_size = Vector2(0, 58)
+		for state in ["normal", "hover", "pressed"]:
+			b.add_theme_stylebox_override(state, UiKit.box(UiKit.PANEL_2 if not on else UiKit.PANEL_2.lerp(UiKit.GOLD, 0.2), UiKit.GOLD if on else UiKit.INK, 3, 10, 12))
+		var v := UiKit.vbox(3)
+		v.set_anchors_and_offsets_preset(PRESET_FULL_RECT, PRESET_MODE_MINSIZE, 9)
+		v.mouse_filter = MOUSE_FILTER_IGNORE
+		b.add_child(v)
+		var row := UiKit.hbox(6)
+		row.mouse_filter = MOUSE_FILTER_IGNORE
+		v.add_child(row)
+		row.add_child(UiKit.label(Weapons.TYPES[type].name, 17, UiKit.GOLD if on else UiKit.PAPER))
+		row.add_child(UiKit.spacer())
+		var pts := G.talent_points(type)
+		if pts > 0:
+			row.add_child(UiKit.label("+%d" % pts, 17, UiKit.GREEN))
+		row.add_child(UiKit.label("niv. %d" % G.mastery_level(type), 15, UiKit.MUTED))
+		v.add_child(UiKit.meter(Talents.progress(int(G.mastery.get(type, 0))), UiKit.GOLD, 6))
+		b.pressed.connect(func():
+			_mastery = type
+			Sfx.play("click")
+			refresh())
+		list.add_child(b)
+
+	var side := UiKit.vbox(10)
+	side.size_flags_horizontal = SIZE_EXPAND_FILL
+	h.add_child(side)
+	var kills := int(G.mastery.get(_mastery, 0))
+	var level := G.mastery_level(_mastery)
+	var tree: Array = G.talents.get(_mastery, Talents.blank())
+	var points := G.talent_points(_mastery)
+	var top := UiKit.hbox(14)
+	side.add_child(top)
+	top.add_child(UiKit.label("%s, maîtrise %d / %d" % [Weapons.TYPES[_mastery].name, level, Talents.MAX_LEVEL], 27, UiKit.PAPER, true))
+	top.add_child(UiKit.label("%d point%s à placer" % [points, "s" if points > 1 else ""], 20, UiKit.GREEN if points > 0 else UiKit.MUTED))
+	top.add_child(UiKit.spacer())
+	if Talents.spent(tree) > 0:
+		top.add_child(UiKit.button("Tout reprendre", func(): G.forget(_mastery), Color("7a3b3b"), 15))
+	side.add_child(UiKit.label("Tuez avec ce type d'arme pour progresser : un point par niveau, conservé après le prestige.  %s ennemis tués." % G.num(kills), 15, UiKit.MUTED))
+	var row := UiKit.hbox(12)
+	side.add_child(_scroll(row))
+	for b in 3:
+		row.add_child(_branch(tree, b, points))
+
+
+func _branch(tree: Array, b: int, points: int) -> Control:
+	const COLORS := [Palette.RED, Palette.GOLD, Palette.CYAN]
+	var branch: Dictionary = Talents.TREES[_mastery][b]
+	var color: Color = COLORS[b]
+	var p := PanelContainer.new()
+	p.size_flags_horizontal = SIZE_EXPAND_FILL
+	p.custom_minimum_size = Vector2(250, 0)
+	p.add_theme_stylebox_override("panel", UiKit.box(UiKit.PANEL.lerp(color, 0.06), color.darkened(0.35), 3, 12, 12))
+	var v := UiKit.vbox(3)
+	p.add_child(v)
+	var head := UiKit.hbox(8)
+	head.alignment = BoxContainer.ALIGNMENT_CENTER
+	head.add_child(UiKit.label(branch.icon, 20))
+	head.add_child(UiKit.label(branch.name, 23, color.lightened(0.2), true))
+	v.add_child(head)
+	for n in 5:
+		var node: Array = branch.nodes[n]
+		var rank: int = tree[b][n]
+		var open := Talents.open(tree, b, n)
+		var full: bool = rank >= node[1]
+		var can := open and not full and points > 0
+		if n > 0:
+			var link := ColorRect.new()
+			link.color = color if open else Color("4a4358")
+			link.custom_minimum_size = Vector2(4, 8)
+			link.size_flags_horizontal = SIZE_SHRINK_CENTER
+			v.add_child(link)
+		var btn := Button.new()
+		btn.focus_mode = FOCUS_NONE
+		btn.disabled = not can
+		btn.custom_minimum_size = Vector2(0, 74)
+		var fill := UiKit.PANEL_2.lerp(color, 0.32 if full else 0.16 if rank > 0 else 0.0)
+		var edge := UiKit.GOLD if full else color if rank > 0 or can else UiKit.INK
+		for state in ["normal", "disabled", "pressed"]:
+			btn.add_theme_stylebox_override(state, UiKit.box(fill, edge, 3, 10, 10))
+		btn.add_theme_stylebox_override("hover", UiKit.box(fill.lightened(0.12), UiKit.PAPER, 3, 10, 10))
+		var box := UiKit.vbox(0)
+		box.set_anchors_and_offsets_preset(PRESET_FULL_RECT, PRESET_MODE_MINSIZE, 8)
+		box.mouse_filter = MOUSE_FILTER_IGNORE
+		btn.add_child(box)
+		var line := UiKit.hbox(4)
+		line.mouse_filter = MOUSE_FILTER_IGNORE
+		box.add_child(line)
+		line.add_child(UiKit.label(("★ " if node[1] == 1 else "") + node[0], 17, UiKit.PAPER if open else UiKit.MUTED))
+		line.add_child(UiKit.spacer())
+		line.add_child(UiKit.label("%d / %d" % [rank, node[1]], 16, UiKit.GOLD if full else UiKit.PAPER if open else UiKit.MUTED))
+		var text := Stats.describe(node[2]) + (" par rang" if node[1] > 1 else "")
+		if not open:
+			text = "Placez %d points dans cette voie" % (Talents.PER_TIER * n)
+		var d := UiKit.label(text, 14, UiKit.MUTED if not open else UiKit.PAPER.darkened(0.12))
+		d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(d)
+		btn.pressed.connect(func(): Sfx.play("reveal" if G.learn(_mastery, b, n) else "nope"))
+		v.add_child(btn)
+	return p
+
+
 # --- Altar -----------------------------------------------------------------------
 
 func _altar() -> void:
@@ -330,7 +457,7 @@ func _altar() -> void:
 	row.add_child(info)
 	info.add_child(UiKit.label("Prestige", 28, UiKit.SOUL, true))
 	var kept := "Vos armes" if G.lvl("coffre") == 0 else "Vos armes (sauf %d)" % G.lvl("coffre")
-	var txt := UiKit.label("Vague 1 : 1 âme, vague 2 : 2, vague 3 : 3... %s, votre or et vos reliques disparaissent, les âmes restent." % kept, 16)
+	var txt := UiKit.label("Vague 1 : 1 âme, vague 2 : 2, vague 3 : 3... %s, votre or, vos reliques, votre niveau et vos perks disparaissent. Les âmes et les maîtrises restent." % kept, 16)
 	txt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info.add_child(txt)
 	var b := UiKit.button("Prestige : +%s âme%s" % [G.num(gain), "s" if gain > 1 else ""], func(): prestige_asked.emit(), UiKit.SOUL.darkened(0.1), 26)
@@ -377,7 +504,7 @@ func _bestiary() -> void:
 	grid.add_theme_constant_override("h_separation", 10)
 	grid.add_theme_constant_override("v_separation", 8)
 	_page.add_child(_scroll(grid))
-	const COLORS := [Color("8fcb3e"), Color("5d9f6a"), Color("d99a6a"), Color("efe6c8"), Color("a9c07a")]
+	const COLORS := [Palette.GREEN, Palette.MOSS, Palette.FLESH, Palette.BONE, Palette.STONE]
 	for id in Bestiary.LIST.size():
 		var e: Dictionary = Bestiary.LIST[id]
 		var c := PanelContainer.new()

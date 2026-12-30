@@ -2,13 +2,13 @@ class_name UiKit
 ## Shared look: slanted comic lettering, thick ink borders, flat colours.
 
 const INK := Color("17121f")
-const PAPER := Color("f4e7c6")
-const PANEL := Color("2b2338")
-const PANEL_2 := Color("3a3049")
-const GOLD := Color("ffc93c")
-const SOUL := Color("7fe9ff")
-const RED := Color("ef4b3f")
-const GREEN := Color("7fd14a")
+const PAPER := Palette.BONE
+const PANEL := Color("282235")
+const PANEL_2 := Color("362e45")
+const GOLD := Palette.GOLD
+const SOUL := Color("7fdcf2") # Palette.CYAN, lighter
+const RED := Color("e2513d") # Palette.RED, lighter
+const GREEN := Color("85cc4c") # Palette.GREEN, lighter
 const MUTED := Color("b8abc8")
 
 static var _title: Font
@@ -25,6 +25,7 @@ static func title_font() -> Font:
 		f.base_font = base
 		f.variation_transform = Transform2D(Vector2(1, 0.0), Vector2(0.14, 1), Vector2.ZERO)
 		f.spacing_glyph = 1
+		f.opentype_features = {TextServerManager.get_primary_interface().name_to_tag("tnum"): 1} # figures of equal width
 		_title = f
 	return _title
 
@@ -48,6 +49,14 @@ static func box(color: Color, border := INK, width := 4, radius := 10, margin :=
 	b.content_margin_right = margin
 	b.content_margin_top = margin * 0.6
 	b.content_margin_bottom = margin * 0.6
+	return b
+
+
+## A card in the colour of a quality; `hot` when pointed at.
+static func card(color: Color, hot := false) -> StyleBoxFlat:
+	var b := box(PANEL.lerp(color, 0.16 if hot else 0.07), color if hot else color.darkened(0.25), 3, 14, 18)
+	b.shadow_color = Color(color, 0.35 if hot else 0.0)
+	b.shadow_size = 14
 	return b
 
 
@@ -110,6 +119,22 @@ static func button(text: String, action: Callable, color := Color("5b4a78"), siz
 		Sfx.play("click")
 		action.call())
 	return b
+
+
+## Thin progress bar.
+static func meter(value: float, color: Color, height := 8.0) -> ProgressBar:
+	var p := ProgressBar.new()
+	p.show_percentage = false
+	p.max_value = 1.0
+	p.step = 0.0
+	p.value = value
+	p.custom_minimum_size = Vector2(0, height)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var back := box(INK, INK, 0, int(height / 2), 0)
+	var fill := box(color, color, 0, int(height / 2), 0)
+	p.add_theme_stylebox_override("background", back)
+	p.add_theme_stylebox_override("fill", fill)
+	return p
 
 
 static func spacer() -> Control:

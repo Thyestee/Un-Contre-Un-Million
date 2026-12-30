@@ -1,6 +1,7 @@
 shader_type spatial;
-// Cartoon bursts: kind 0 = blast ball, 1 = ground ring, 2 = slash, 3 = solid glow.
-render_mode unshaded, cull_disabled, shadows_disabled;
+// Cartoon bursts, brighter than white so that they bloom: kind 0 = fireball, 1 = ground ring,
+// 2 = sword arc, 3 = streak or lightning.
+render_mode unshaded, cull_disabled, shadows_disabled, depth_draw_never, fog_disabled;
 uniform int kind = 0;
 instance uniform float t = 0.0;
 instance uniform vec4 col_a : source_color = vec4(1.0, 0.8, 0.2, 1.0);
@@ -19,34 +20,41 @@ float noise(vec3 p) {
 }
 void vertex() {
 	v_op = VERTEX;
-	if (kind == 0) VERTEX *= 0.75 + 0.45 * noise(normalize(VERTEX) * 3.0 + t * 1.5);
+	if (kind == 0) VERTEX *= 0.72 + 0.5 * noise(normalize(VERTEX) * 3.0 + t * 1.5);
 }
 void fragment() {
-	vec3 c = col_a.rgb;
+	float near = -VERTEX.z;
 	if (kind == 0) {
-		// Never fill the screen: no inside faces, and see-through up close.
-		float near = -VERTEX.z;
-		vec2 px = mod(floor(FRAGCOORD.xy), 2.0);
-		if (!FRONT_FACING || near < 2.5 || (near < 7.0 && px.x + px.y != 1.0)) discard;
-		float n = noise(v_op * 4.0 + vec3(0.0, -t * 2.0, 0.0));
-		if (n < t * 1.25 - 0.2) discard;
-		c = n < t * 1.25 - 0.02 ? vec3(0.06, 0.03, 0.05) : n < 0.35 + t * 0.7 ? col_b.rgb : col_a.rgb;
+		if (!FRONT_FACING) discard;
+		float n = noise(v_op * 3.6 + vec3(0.0, -t * 2.0, 0.0)) * 0.7 + noise(v_op * 8.0) * 0.3;
+		float hole = t * 1.3 - 0.25;
+		float body = smoothstep(hole, hole + 0.12, n);
+		float face = max(dot(NORMAL, VIEW), 0.0);
+		float heat = clamp(n * 1.1 + face * 0.5 - t * 0.9, 0.0, 1.0);
+		vec3 smoke = col_b.rgb * 0.16;
+		ALBEDO = mix(smoke, mix(col_b.rgb * 1.5, col_a.rgb * 2.4, smoothstep(0.45, 0.9, heat)), smoothstep(0.1, 0.4, heat));
+		// Never fill the screen: see-through up close.
+		ALPHA = body * smoothstep(1.8, 7.0, near) * mix(1.0, 0.55, t);
 	} else if (kind == 1) {
 		float r = length(v_op.xz);
-		float inner = mix(0.35, 0.98, t);
-		float wob = noise(vec3(normalize(v_op.xz) * 6.0, t)) * 0.12;
-		if (r < inner + wob || r > 1.0) discard;
-		c = r > 0.93 ? col_a.rgb : col_b.rgb;
+		float inner = mix(0.45, 0.96, t);
+		float wob = noise(vec3(normalize(v_op.xz + 1e-4) * 6.0, t)) * 0.14;
+		float w = fwidth(r);
+		float band = smoothstep(inner + wob - 0.12, inner + wob + 0.05, r) * (1.0 - smoothstep(1.0 - w * 2.0, 1.0, r));
+		ALBEDO = mix(col_b.rgb, col_a.rgb * 1.4, smoothstep(0.86, 0.97, r));
+		ALPHA = band * (1.0 - t * t) * smoothstep(0.6, 2.5, near) * 0.9;
 	} else if (kind == 2) {
 		// UV.x runs along the arc, UV.y from the inner to the outer edge.
-		float head = t * 1.6;
-		float tail = head - 0.75;
-		if (UV.x > head || UV.x < tail) discard;
-		float w = (UV.x - tail) / 0.75;
-		if (abs(UV.y - 0.6) > w * 0.42) discard;
-		c = UV.y > 0.72 ? col_a.rgb : col_b.rgb;
-	} else if (t > 0.6 && mod(floor(FRAGCOORD.x) + floor(FRAGCOORD.y), 2.0) > 0.5) {
-		discard;
+		float head = t * 1.7;
+		float tail = head - 0.8;
+		float w = clamp((UV.x - tail) / 0.8, 0.0, 1.0) * step(UV.x, head);
+		float across = abs(UV.y - 0.62) / max(w * 0.4, 0.001);
+		float body = (1.0 - smoothstep(0.75, 1.0, across)) * w;
+		ALBEDO = mix(col_b.rgb * 1.2, col_a.rgb * 1.7, smoothstep(0.62, 0.84, UV.y));
+		ALPHA = body * (1.0 - t) * 0.75 * smoothstep(0.7, 2.2, near);
+	} else {
+		float edge = max(dot(NORMAL, VIEW) * (FRONT_FACING ? 1.0 : -1.0), 0.0);
+		ALBEDO = mix(col_b.rgb * 1.6, vec3(2.4), smoothstep(0.35, 0.95, edge) * (1.0 - t));
+		ALPHA = smoothstep(0.0, 0.5, edge) * (1.0 - t * t);
 	}
-	ALBEDO = c;
 }

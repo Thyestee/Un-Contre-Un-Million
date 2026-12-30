@@ -41,6 +41,7 @@ func _ready() -> void:
 	_notes("death", [330, 294, 247, 165], 0.28, 0.5)
 	_notes("horn", [147, 147, 220], 0.32, 0.6)
 	_notes("soul", [880, 1109, 1319, 1760], 0.09, 0.35)
+	_notes("level", [659, 784, 988, 1319], 0.07, 0.4)
 	_music = AudioStreamPlayer.new()
 	add_child(_music)
 	if DisplayServer.get_name() != "headless":

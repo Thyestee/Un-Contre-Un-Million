@@ -13,22 +13,21 @@ struct Shape {
 	vec4 c; // damage, cos(half angle), knockback, element
 	vec4 d; // hit id, crit chance, crit multiplier, projectile slot (-1: none)
 };
-struct Proj {
-	vec4 p; // position, type
-	vec4 v; // velocity, time left
-	vec4 d; // damage, radius, target xz
+struct Gas {
+	vec4 p; // position, time left (0: free)
+	vec4 d; // damage, radius
 };
 struct ClassDef {
 	vec4 a; // hp, speed, radius, height
 	vec4 b; // damage, range, windup, cooldown
-	vec4 c; // scale, knockback resistance, area radius, unused
+	vec4 c; // scale, knockback resistance, area radius, telegraph (circle radius, or minus the length of a line)
 };
 
 layout(set = 0, binding = 0, std140) uniform Params {
 	vec4 player; // feet position, radius
 	vec4 pvel;   // velocity, 1 if alive
 	vec4 timev;  // time, dt, frame, random seed
-	vec4 mult;   // hp, damage, speed, unused
+	vec4 mult;   // hp, damage, speed, share of life under which a hit kills
 	vec4 spawnc; // inner radius, outer radius, shape count, obstacle count
 } P;
 layout(set = 0, binding = 1, std430) restrict readonly buffer ClassBuf { ClassDef defs[]; };
@@ -38,17 +37,18 @@ layout(set = 0, binding = 4, std430) buffer GridBuf { uint grid[]; };
 layout(set = 0, binding = 5, std430) buffer BuffBuf { uint buffs[]; };
 layout(set = 0, binding = 6, std430) restrict readonly buffer ShapeBuf { Shape shapes[]; };
 layout(set = 0, binding = 7, std430) restrict readonly buffer ObstacleBuf { vec4 obstacles[]; };
-layout(set = 0, binding = 8, std430) buffer ProjBuf { Proj proj[]; };
+layout(set = 0, binding = 8, std430) buffer GasBuf { Gas gas[]; };
 
 const int GRID = 256;
 const uint CELL_CAP = 3u;
-const uint MAX_PROJ = 4096u;
+const uint MAX_GAS = 512u;
 const float ARENA = 112.0;
 
 // Output buffer layout, in uints.
-const uint O_KILLED = 0u, O_PROJ_HEAD = 1u, O_EV = 2u, O_FRAME = 3u, O_HIT = 4u, O_FLAGS = 5u;
+const uint O_KILLED = 0u, O_GAS_HEAD = 1u, O_EV = 2u, O_FRAME = 3u, O_HIT = 4u, O_FLAGS = 5u;
 const uint O_KX = 6u, O_KZ = 7u, O_FX = 8u, O_ALIVE = 9u, O_HITS = 10u, O_NEAR = 11u;
 const uint O_SPAWNED = 12u, O_KILLS = 32u, O_TARGET = 52u, O_SHAPE = 72u, O_EVENTS = 200u, O_FXS = 712u;
+const uint O_CLAIM = 968u, O_NEAR_N = 1032u, O_NEAR_R = 1048u;
 const uint EV_CAP = 64u, FX_CAP = 32u;
 
 uint hash(uint x) {
@@ -91,9 +91,8 @@ void hit_player(float dmg, uint flags, vec2 push) {
 	atomicAdd(o[O_KZ], uint(int(push.y * 256.0)));
 }
 
-void spawn_proj(float type, vec3 pos, vec3 vel, float life, float dmg, float radius, vec2 target) {
-	uint n = atomicAdd(o[O_PROJ_HEAD], 1u) % MAX_PROJ;
-	proj[n].p = vec4(pos, type);
-	proj[n].v = vec4(vel, life);
-	proj[n].d = vec4(dmg, radius, target);
+void spawn_gas(vec3 pos, float life, float dmg, float radius) {
+	uint n = atomicAdd(o[O_GAS_HEAD], 1u) % MAX_GAS;
+	gas[n].p = vec4(pos, life);
+	gas[n].d = vec4(dmg, radius, 0.0, 0.0);
 }

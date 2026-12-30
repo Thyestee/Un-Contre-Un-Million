@@ -22,11 +22,11 @@ void sky() {
 	if (y > 0.02) {
 		vec2 q = EYEDIR.xz / (y + 0.18) * 1.3 + TIME * 0.006;
 		float n = noise(q) * 0.55 + noise(q * 2.3) * 0.3 + noise(q * 5.1) * 0.15;
-		float edge = fwidth(n) + 0.004;
+		float edge = fwidth(n) + 0.03;
 		float body = smoothstep(0.56, 0.56 + edge, n);
 		float lit = smoothstep(0.64, 0.64 + edge, n);
-		vec3 cloud = mix(vec3(0.80, 0.80, 0.90), vec3(1.0, 0.98, 0.94), lit);
-		float rim = body * (1.0 - smoothstep(0.572, 0.572 + edge, n));
+		vec3 cloud = mix(vec3(0.93, 0.93, 1.04), vec3(1.25, 1.2, 1.12), smoothstep(0.56, 0.72, n));
+		float rim = 0.0;
 		cloud = mix(cloud, vec3(0.30, 0.32, 0.45), rim);
 		col = mix(col, cloud, body * smoothstep(0.02, 0.12, y));
 	}

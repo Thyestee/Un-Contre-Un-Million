@@ -40,10 +40,10 @@ func mouse(button: MouseButton, on: bool, at := Vector2(800, 450)) -> void:
 	Input.parse_input_event(e)
 
 
-## Clicks the first visible button whose text contains `text`.
-func click(text: String) -> bool:
+## Clicks the first visible button whose text contains `text`, or that holds the label `inside`.
+func click(text: String, inside := "") -> bool:
 	for b: Button in main.find_children("*", "Button", true, false):
-		if b.is_visible_in_tree() and not b.disabled and text in b.text:
+		if b.is_visible_in_tree() and not b.disabled and (text == "" or text in b.text) and (inside == "" or b.find_children("*", "Label", true, false).any(func(l): return l.text == inside)):
 			var at: Vector2 = b.get_viewport().get_screen_transform() * b.get_global_rect().get_center()
 			var m := InputEventMouseMotion.new()
 			m.position = at
@@ -108,29 +108,68 @@ func _ready() -> void:
 	G.stats.dmg_mult *= 20.0
 	mouse(MOUSE_BUTTON_LEFT, true)
 	var gold: int = G.gold
+	var picked := false
 	for i in 260:
 		if main.state != main.State.WAVE:
 			break
 		main.player.hp = G.stats.max_hp
+		if G.pending > 0 and get_tree().paused:
+			await shot("niveau")
+			await press(KEY_ESCAPE)
+			var offer: Array = G.perk_choices()
+			await press(KEY_1)
+			picked = G.perks.has(offer[0]) and not get_tree().paused
+			G.stats.dmg_mult *= 20.0
 		var to: Vector3 = main.horde.near_dir
 		main.player.yaw = atan2(-to.x, -to.z)
 		hold(KEY_W, true)
 		await wait(0.1)
 	hold(KEY_W, false)
 	mouse(MOUSE_BUTTON_LEFT, false)
+	check(picked and G.level == 2 and G.perks.size() == 1, "un niveau gagné arrête le temps et fait choisir un perk")
 	check(main.state == main.State.CAMP and G.wave == 2, "la vague 1 se termine au clic gauche")
 	check(G.gold == gold + 10, "10 ennemis tués rapportent 10 pièces d'or")
 	await wait(0.3)
+	G.settings.horde = 0 if int(G.settings.horde) != 0 else 1
 	check(await click("Lancer la vague 2"), "le bouton lance la vague 2")
+	check(main.horde.alive_cap == G.HORDE_SIZES[int(G.settings.horde)] and main.horde.ok, "la taille de la horde change entre deux vagues")
 	await wait(1.0)
-	gold = main._gold_before
-	G.gold += 5
+	gold = G.gold
+	G.gain_kills(1, "epee")
 	await press(KEY_ESCAPE)
 	await click("Retour au titre")
 	check(main.state == main.State.TITLE and G.gold == gold, "une vague abandonnée ne laisse pas son or")
+	# Masteries tab: spend a point, take it back.
+	G.mastery = {epee = 60}
+	main._enter_camp(Camp.MASTERIES)
+	await wait(0.3)
+	check(await click("", "Fil aiguisé") and G.talents.epee[0][0] == 1, "un point de talent se place à la souris")
+	await shot("talents")
+	check(await click("Tout reprendre") and G.talent_points("epee") == G.mastery_level("epee"), "les points se reprennent")
+	main._to_title()
+	await wait(0.3)
 	await click("Continuer")
 	await press(KEY_ENTER)
 	await wait(0.5)
+	# A technique aimed at the ground: held = preview, left click = cancel, released = strike.
+	G.add_weapon(Weapons.roll(5, 0.0, 0.0, G.rng, "feu", 2))
+	G.equip(G.weapons.size() - 1, 0)
+	main.player.pitch = -0.25
+	mouse(MOUSE_BUTTON_RIGHT, true)
+	await wait(0.4)
+	check(main.arsenal.aiming and main.fx._preview.visible, "clic droit maintenu : la zone s'affiche au sol")
+	await shot("visee")
+	mouse(MOUSE_BUTTON_LEFT, true)
+	await wait(0.1)
+	mouse(MOUSE_BUTTON_LEFT, false)
+	mouse(MOUSE_BUTTON_RIGHT, false)
+	await wait(0.1)
+	check(not main.arsenal.aiming and main.arsenal.special_cd[0] == 0.0, "clic gauche : la visée s'annule")
+	mouse(MOUSE_BUTTON_RIGHT, true)
+	await wait(0.2)
+	mouse(MOUSE_BUTTON_RIGHT, false)
+	await wait(0.2)
+	check(main.arsenal.special_cd[0] > 0.0 and not main.fx._preview.visible, "relâcher déclenche la technique")
 	main.player.invincible = 0.0
 	main.player.hurt(1e9, 0, Vector2.ZERO)
 	await wait(3.0)

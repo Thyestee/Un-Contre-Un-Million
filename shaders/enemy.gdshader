@@ -1,132 +1,200 @@
 shader_type spatial;
-// Poses the horde in the vertex shader. CUSTOM0 = joint position + bone index.
+// Poses the horde in the vertex shader, from a 14-bone skeleton (see tools/sculpt/creatures.gd).
+// CUSTOM0 = two bones, weight of the second, ambient occlusion.
 // INSTANCE_CUSTOM = walk phase, state + progress, flash + status bits, seed (written by the compute shader).
-render_mode cull_back, specular_disabled;
+render_mode cull_back;
 #include "cel.gdshaderinc"
 #include "terrain.gdshaderinc"
 
-uniform int pose = 0;       // 0 chop, 1 thrust, 2 bow, 3 cast, 4 two-hand slam, 5 zombie, 6 shield, 7 throw, 8 bomb, 9 bloat
+uniform int pose = 0; // 0 chop, 1 thrust, 3 cast, 4 two-hand slam, 5 zombie, 6 shield, 8 bomb, 9 bloat
 uniform float model_height = 1.8;
-uniform float telegraph = 0.0; // radius of the warning circle, negative = length of a warning line
-uniform int telegraph_state = 3;
+uniform vec3 joints[14];
 
 varying flat vec4 v_state; // state, progress, flash, status bits
 varying flat float v_seed;
-varying vec2 v_disc;
-varying flat float v_is_disc;
+varying float v_ao;
+varying float v_up;
 
 mat3 rot_x(float a) { float c = cos(a), s = sin(a); return mat3(vec3(1, 0, 0), vec3(0, c, s), vec3(0, -s, c)); }
+mat3 rot_y(float a) { float c = cos(a), s = sin(a); return mat3(vec3(c, 0, -s), vec3(0, 1, 0), vec3(s, 0, c)); }
 mat3 rot_z(float a) { float c = cos(a), s = sin(a); return mat3(vec3(c, s, 0), vec3(-s, c, 0), vec3(0, 0, 1)); }
+
+struct Pose {
+	vec4 body;  // lean, twist, hip drop, head pitch
+	vec4 left;  // arm raise, spread, elbow, turn inwards
+	vec4 right;
+	vec4 legs;  // left thigh, left knee, right thigh, right knee
+	vec4 loose; // ears, cape, skirt, head roll
+};
+
+void turn(mat3 m, vec3 at, inout vec3 v, inout vec3 n) { v = m * (v - at) + at; n = m * n; }
+
+void apply(int b, Pose p, inout vec3 v, inout vec3 n) {
+	if (b >= 7 && b <= 10) {
+		bool l = b < 9;
+		int hip = l ? 7 : 9;
+		if (b == hip + 1) turn(rot_x(-(l ? p.legs.y : p.legs.w)), joints[hip + 1], v, n);
+		turn(rot_x(l ? p.legs.x : p.legs.z), joints[hip], v, n);
+		return;
+	}
+	if (b >= 3 && b <= 6) {
+		bool l = b < 5;
+		float s = l ? -1.0 : 1.0;
+		vec4 a = l ? p.left : p.right;
+		int top = l ? 3 : 5;
+		vec3 up = joints[top];
+		vec3 arm = joints[top + 1] - up;
+		mat3 undo = rot_z(-atan(arm.x, -arm.y));
+		v = undo * (v - up);
+		n = undo * n;
+		if (b == top + 1) turn(rot_x(a.z), vec3(0.0, -length(arm), 0.0), v, n);
+		mat3 m = rot_y(a.w * s) * rot_z(a.y * s) * rot_x(a.x);
+		v = m * v + up;
+		n = m * n;
+	}
+	if (b == 11) turn(rot_z(p.loose.x * sign(v.x)) * rot_x(p.loose.x * 0.5), joints[11], v, n);
+	if (b == 2 || b == 11) turn(rot_z(p.loose.w) * rot_x(p.body.w), joints[2], v, n);
+	if (b == 12) turn(rot_x(p.loose.y), joints[12], v, n);
+	if (b == 13) turn(rot_x(p.loose.z), joints[13], v, n);
+	if (b != 0 && b != 13) turn(rot_y(p.body.y) * rot_x(p.body.x), joints[1], v, n);
+}
 
 void vertex() {
 	int st = int(floor(INSTANCE_CUSTOM.y));
 	float pr = fract(INSTANCE_CUSTOM.y);
 	float ph = INSTANCE_CUSTOM.x;
-	float fx = INSTANCE_CUSTOM.z;
-	v_state = vec4(float(st), pr, fract(fx), floor(fx));
-	v_seed = INSTANCE_CUSTOM.w;
-	v_is_disc = 0.0;
-	v_disc = vec2(0.0);
-	int bone = int(CUSTOM0.w + 0.5);
-	vec3 piv = CUSTOM0.xyz;
-	float sc = length(MODEL_MATRIX[1].xyz);
+	float seed = INSTANCE_CUSTOM.w;
+	float flash = fract(INSTANCE_CUSTOM.z);
+	v_state = vec4(float(st), pr, flash, floor(INSTANCE_CUSTOM.z));
+	v_seed = seed;
+	v_ao = CUSTOM0.w;
+	v_wp = VERTEX;
 
-	if (bone == 6) { // ground disc: blob shadow or attack warning
-		v_disc = VERTEX.xz;
-		bool warn = telegraph != 0.0 && st == telegraph_state;
-		v_is_disc = warn ? 2.0 : 1.0;
-		if (warn && telegraph < 0.0) VERTEX = vec3(VERTEX.x * 1.5, 0.0, (VERTEX.z * 0.5 - 0.5) * -telegraph) / max(sc, 0.001);
-		else if (warn) VERTEX *= telegraph / max(sc, 0.001);
-		else VERTEX *= st == 7 || st == 0 ? 0.0 : 1.0;
-		vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-		VERTEX.y += (ground(w.xz) + (warn ? 0.14 : 0.07) - w.y) / max(sc, 0.001);
-		NORMAL = vec3(0.0, 1.0, 0.0);
-	} else {
-		float walk = sin(ph);
-		float swing = st == 2 || st == 5 || st == 6 ? 0.65 : 0.12;
-		float ra = 0.35, la = 0.15, side = 0.12, lean = 0.0;
-		float up = 0.0; // 0 = rest, 1 = fully wound up
-		if (st == 3) up = smoothstep(0.0, 0.6, pr);
-		if (st == 4) up = 1.0 - smoothstep(0.0, 0.3, pr);
-		ra += -walk * swing * 0.7;
-		la += walk * swing * 0.7;
-		if (pose == 0 || pose == 6) { ra = mix(ra, st == 4 ? 0.2 : ra, 1.0); ra += up * 2.4; lean = st == 4 ? -0.35 * (1.0 - pr) : 0.12 * up; }
-		if (pose == 1) { ra += st == 4 ? 1.3 * (1.0 - pr) : -up * 1.1; lean = st == 4 ? -0.3 * (1.0 - pr) : 0.0; }
-		if (pose == 2) { ra = mix(ra, 1.5, up); la = mix(la, 1.5, max(up, 0.4)); }
-		if (pose == 3) { ra += up * 2.0; la += up * 2.0; }
-		if (pose == 4) { ra += up * 2.6; la += up * 2.6; lean = st == 4 ? -0.6 * (1.0 - pr) : 0.25 * up; }
-		if (pose == 5) { ra = 1.35 + sin(TIME * 2.0 + v_seed * 9.0) * 0.15 + up * 0.7; la = 1.25 + sin(TIME * 2.3 + v_seed * 5.0) * 0.15 + up * 0.7; lean = -0.12; }
-		if (pose == 6) la = 1.35 + (st == 5 ? 0.2 : 0.0) - (st == 8 ? 1.1 : 0.0);
-		if (pose == 7) { ra += up * 2.7; lean = 0.2 * up; }
-		if (pose == 8) { ra = 2.7; la = 2.7; }
-		if (pose == 9) { side = 0.7; }
-		if (st == 5) lean = -0.45;
-		if (st == 6) lean = pose == 4 ? 0.3 : lean;
+	float t = TIME + seed * 20.0;
+	float moving = st == 2 || st == 5 || st == 6 ? 1.0 : st == 1 ? 0.0 : 0.15;
+	float run = st == 5 ? 1.35 : 1.0;
+	float walk = sin(ph), lift = cos(ph);
+	float breath = sin(t * 2.2) * (1.0 - moving * 0.6);
+	Pose p;
+	// Knees fold as the leg comes forward.
+	p.legs = vec4(walk * 0.75 * run, max(lift, 0.0) * 1.15 + 0.1, -walk * 0.75 * run, max(-lift, 0.0) * 1.15 + 0.1) * moving + vec4(0.06, 0.1, -0.04, 0.1) * (1.0 - moving);
+	p.body = vec4(-0.1 * moving * run + breath * 0.02, walk * 0.16 * moving, 0.0, breath * 0.03 + 0.06);
+	p.left = vec4(0.25 - walk * 0.45 * moving, 0.25, 0.75, 0.0);
+	p.right = vec4(0.2 + walk * 0.3 * moving, 0.2, 1.15, 0.0);
+	p.loose = vec4(sin(ph * 2.0 + 1.0) * 0.16 * moving + sin(t * 1.7) * 0.05, 0.12 + 0.25 * moving + sin(ph * 2.0) * 0.1 * moving + sin(t * 1.3) * 0.04, 0.08 * moving * lift, sin(ph) * 0.07 * moving);
+	float lunge = 0.0;
+	float hop = abs(walk) * 0.045 * moving;
+	float squash = 0.0;
 
-		if (bone == 1) {
-			VERTEX = rot_z(sin(ph * 0.5) * 0.08 + (st == 8 ? sin(TIME * 9.0) * 0.4 : 0.0)) * (VERTEX - piv) + piv;
-		} else if (bone == 2) {
-			mat3 m = rot_z(-side) * rot_x(la); VERTEX = m * (VERTEX - piv) + piv; NORMAL = m * NORMAL;
-		} else if (bone == 3) {
-			mat3 m = rot_z(side) * rot_x(ra); VERTEX = m * (VERTEX - piv) + piv; NORMAL = m * NORMAL;
-		} else if (bone == 4 || bone == 5) {
-			mat3 m = rot_x((bone == 4 ? walk : -walk) * swing); VERTEX = m * (VERTEX - piv) + piv; NORMAL = m * NORMAL;
-		}
-		if (bone < 4) {
-			mat3 m = rot_x(lean); VERTEX = m * (VERTEX - vec3(0.0, model_height * 0.4, 0.0)) + vec3(0.0, model_height * 0.4, 0.0); NORMAL = m * NORMAL;
-			VERTEX.y += abs(walk) * 0.05 * model_height * swing;
-		}
-		// Fuse / gas swelling right before blowing up, belly swelling for the Glouton's inhale.
-		if (((pose == 8 || pose == 9) && st == 3) || (pose == 4 && st == 6 && telegraph > 0.0)) {
-			float k = 1.0 + pr * 0.45 + sin(pr * 50.0) * 0.06;
-			VERTEX *= vec3(k, 1.0 + (k - 1.0) * 0.4, k);
-		}
-		if (st == 1) VERTEX.y -= (1.0 - smoothstep(0.0, 1.0, pr)) * model_height * 1.1;
-		if (st == 7 || st == 9) { // topple backwards; the dead also shrink away, a revenant gets back up
-			float fall = st == 7 ? smoothstep(0.0, 0.35, pr) : 1.0 - smoothstep(0.7, 0.98, pr);
-			mat3 m = rot_x(fall * 1.5); VERTEX = m * VERTEX; NORMAL = m * NORMAL;
-			VERTEX.y += fall * 0.18 * model_height;
-			if (st == 7) VERTEX *= 1.0 - smoothstep(0.55, 1.0, pr);
-		}
-		if (st == 8) VERTEX.x += sin(TIME * 6.0) * 0.06 * VERTEX.y;
+	// Wind-up, blow, recovery
+	float u = st == 3 ? 1.0 - pow(1.0 - min(pr * 1.25, 1.0), 3.0) : 0.0;
+	float hit = 1.0 - smoothstep(0.55, 1.0, pr);
+	float snap = 1.0 - pow(1.0 - min(pr * 4.0, 1.0), 3.0);
+	bool blow = st == 4;
+	if (pose == 0 || pose == 6) {
+		vec4 high = vec4(2.5, 0.35, 1.35, 0.0), low = vec4(0.55, 0.1, 0.1, 0.5);
+		if (st == 3) { p.right = mix(p.right, high, u); p.body.xy = mix(p.body.xy, vec2(0.18, -0.45), u); p.left.x -= u * 0.5; }
+		if (blow) { p.right = mix(p.right, mix(high, low, snap), hit); p.body.xy = mix(p.body.xy, mix(vec2(0.18, -0.45), vec2(-0.45, 0.5), snap), hit); lunge = 0.12 * snap * hit; }
 	}
-	v_wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	if (pose == 1) {
+		vec4 back = vec4(-0.95, 0.3, 1.15, 0.0), out_ = vec4(0.62, 0.0, -0.05, 0.35);
+		if (st == 3) { p.right = mix(p.right, back, u); p.body.xy = mix(p.body.xy, vec2(-0.12, -0.6), u); p.left = mix(p.left, vec4(1.0, 0.1, 0.9, 0.2), u); squash = 0.1 * u; }
+		if (blow) { p.right = mix(p.right, mix(back, out_, snap), hit); p.body.xy = mix(p.body.xy, vec2(-0.42, 0.55), snap * hit); lunge = 0.26 * snap * hit; p.legs = mix(p.legs, vec4(0.8, 0.7, -0.6, 0.15), snap * hit); }
+		if (st == 5) { p.right = vec4(1.6, 0.2, 0.7, 0.0); p.left = vec4(1.6, 0.2, 0.7, 0.0); p.legs = vec4(-0.5, 0.9, -0.8, 0.7); }
+	}
+	if (pose == 3) {
+		p.right = vec4(0.75 + sin(ph) * 0.1, 0.25, 0.85, 0.0);
+		if (st == 3) { p.right = mix(p.right, vec4(2.4, 0.3, 0.2, 0.0), u); p.left = mix(p.left, vec4(2.3, 0.6, 0.3, 0.0), u); p.body.x = 0.22 * u; p.body.w -= 0.4 * u; hop = 0.05 * u * (0.5 + 0.5 * sin(t * 18.0)); }
+		if (blow) { p.right = mix(p.right, vec4(1.2, 0.2, 0.0, 0.0), hit); p.left = mix(p.left, vec4(1.3, 0.8, 0.0, 0.0), hit); }
+	}
+	if (pose == 4) {
+		vec4 high = vec4(2.75, 0.1, 0.75, -0.15), low = vec4(0.45, 0.0, 0.05, 0.25);
+		if (st == 3) { p.right = mix(p.right, high, u); p.left = mix(p.left, high, u); p.body.x = mix(p.body.x, 0.32, u); p.body.y *= 1.0 - u; squash = -0.05 * u; }
+		if (blow) { p.right = mix(p.right, mix(high, low, snap), hit); p.left = mix(p.left, mix(high, low, snap), hit); p.body.x = mix(p.body.x, mix(0.32, -0.75, snap), hit); p.legs = mix(p.legs, vec4(0.55, 0.9, 0.35, 0.8), snap * hit); squash = 0.12 * hit * (1.0 - smoothstep(0.0, 0.35, pr)); lunge = 0.08 * hit; }
+		if (st == 6) { p.right = vec4(0.4, 1.0, 0.9, 0.0); p.left = p.right; p.body.x = 0.28; p.body.w = -0.45; }
+		if (st == 5) { p.right.xz = vec2(1.9, 1.2); p.left.xz = vec2(1.9, 1.2); p.body.x = -0.5; }
+	}
+	if (pose == 5) {
+		p.right = vec4(1.35 + sin(t * 2.0) * 0.13, 0.05, 0.3 + sin(t * 1.3) * 0.2, 0.12);
+		p.left = vec4(1.15 + sin(t * 2.3) * 0.13, 0.05, 0.5 + sin(t * 1.7) * 0.2, 0.12);
+		p.body.x = -0.2 + sin(ph * 0.5) * 0.06; p.body.y = sin(ph * 0.5) * 0.22;
+		p.loose.w = 0.22 * sin(seed * 40.0) + sin(ph * 0.5) * 0.16;
+		p.legs.xz *= 0.75;
+		if (st == 3) { p.right.x += u * 0.9; p.left.x += u * 0.9; p.body.x = mix(p.body.x, 0.2, u); }
+		if (blow) { p.right = mix(p.right, vec4(1.0, 0.0, 0.5, 0.5), snap * hit); p.left = mix(p.left, vec4(1.0, 0.0, 0.5, 0.5), snap * hit); p.body.x = mix(p.body.x, -0.5, snap * hit); p.body.w = 0.3 * hit; lunge = 0.1 * snap * hit; }
+		if (st == 5) { p.right.x = 1.9; p.left.x = 1.9; p.body.x = -0.65; p.body.w = 0.5; }
+	}
+	if (pose == 6) {
+		float guard = st == 8 ? 0.0 : 1.0;
+		p.left = mix(p.left, vec4(0.25, 0.1, 1.35, 0.35), guard);
+		if (st == 3) p.body.x = mix(p.body.x, 0.1, u);
+		if (st == 5) { p.left = vec4(0.6, 0.0, 1.0, 0.3); p.body.xy = vec2(-0.5, 0.35); }
+	}
+	if (pose == 8) { p.right = vec4(0.75, 0.12, 0.85, 0.62); p.left = p.right; p.body.x = 0.08; p.body.y *= 0.5; }
+	if (pose == 9) { p.right = vec4(0.2 + walk * 0.2, 0.75, 0.6, 0.0); p.left = vec4(0.2 - walk * 0.2, 0.75, 0.6, 0.0); p.body.x = 0.06; p.loose.w = walk * 0.14; hop *= 0.6; }
+	if (pose == 0 && st == 5) p.body.x = -0.75; // the ram lowers its horns
+	if (st == 5) lunge = max(lunge, 0.0);
+	if (st == 8) { p.body.x = 0.12 + sin(t * 3.0) * 0.1; p.body.y = sin(t * 2.1) * 0.3; p.loose.w = sin(t * 3.4) * 0.35; p.right.xz = vec2(0.1, 0.2); p.left.xz = vec2(0.1, 0.2); }
+	p.body.x += flash * 0.3; // knocked back by the blow
+	p.body.w -= flash * 0.4;
+	squash += flash * 0.07;
+
+	int ba = int(CUSTOM0.x * 31.875 + 0.5), bb = int(CUSTOM0.y * 31.875 + 0.5);
+	vec3 v0 = VERTEX, n0 = NORMAL;
+	apply(ba, p, v0, n0);
+	if (CUSTOM0.z > 0.01) {
+		vec3 v1 = VERTEX, n1 = NORMAL;
+		apply(bb, p, v1, n1);
+		v0 = mix(v0, v1, CUSTOM0.z);
+		n0 = mix(n0, n1, CUSTOM0.z);
+	}
+	VERTEX = v0;
+	NORMAL = normalize(n0);
+	// Breathing
+	if (ba == 1 || ba == 0) VERTEX.xz *= 1.0 + breath * 0.016;
+	VERTEX.y += hop * model_height;
+	VERTEX.z -= lunge * model_height;
+
+	// Belly swelling before a blast or an inhale
+	if (((pose == 8 || pose == 9) && st == 3) || (pose == 4 && st == 6)) {
+		float k = pr * 0.4 + sin(pr * 50.0) * 0.05;
+		VERTEX *= vec3(1.0 + k, 1.0 + k * 0.4, 1.0 + k);
+	}
+	// Stretch in the air, squash on impact; hitboxes live on the GPU and never change.
+	float air = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).y - ground((MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xz);
+	squash -= clamp(air * 0.14, 0.0, 0.16);
+	float tall = (1.0 - squash) * (0.94 + 0.12 * fract(seed * 7.3));
+	VERTEX *= vec3(1.0 / sqrt(1.0 - squash), tall, 1.0 / sqrt(1.0 - squash));
+
+	if (st == 1) VERTEX.y -= (1.0 - smoothstep(0.0, 1.0, pr)) * model_height * 1.1;
+	if (st == 7 || st == 9) { // topple backwards; the dead also shrink away, a revenant gets back up
+		float fall = st == 7 ? smoothstep(0.0, 0.35, pr) : 1.0 - smoothstep(0.7, 0.98, pr);
+		mat3 m = rot_z((seed - 0.5) * 0.6 * fall) * rot_x(fall * 1.5);
+		VERTEX = m * VERTEX;
+		NORMAL = m * NORMAL;
+		VERTEX.y += fall * 0.16 * model_height + (st == 7 ? sin(min(pr / 0.35, 1.0) * PI) * 0.22 * model_height : 0.0);
+		if (st == 7) VERTEX *= 1.0 - smoothstep(0.55, 1.0, pr);
+	}
 	v_vd = -(MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).z;
+	v_up = (MODEL_MATRIX * vec4(NORMAL, 0.0)).y;
 }
 
 void fragment() {
-	ROUGHNESS = 1.0;
 	// Whatever still gets in the camera's face dissolves instead of filling the screen.
-	if (v_is_disc < 0.5 && v_vd < 1.1) {
+	if (v_vd < 1.1) {
 		vec2 px = mod(floor(FRAGCOORD.xy), 2.0);
 		if (v_vd < 0.75 || px.x + px.y != 1.0) discard;
 	}
-	if (v_is_disc > 1.5) {
-		float r = telegraph > 0.0 ? length(v_disc) : abs(v_disc.x);
-		float fill = telegraph > 0.0 ? length(v_disc) : v_disc.y * -0.5 + 0.5;
-		bool line = r > 0.9;
-		float stripe = step(0.5, fract((v_wp.x + v_wp.z) * 1.6));
-		if (telegraph > 0.0 && r > 1.0) discard;
-		// Small zones only show their rim: filled in, a rank of knights would hide the ground.
-		if (!line && (abs(telegraph) < 4.0 || !(fill < v_state.y && stripe > 0.5))) discard;
-		ALBEDO = vec3(0.0);
-		EMISSION = line ? vec3(1.0, 0.12, 0.03) : vec3(1.0, 0.42, 0.05);
-	} else if (v_is_disc > 0.5) {
-		vec2 px = floor(FRAGCOORD.xy);
-		if (length(v_disc) > 1.0 || mod(px.x + px.y, 2.0) > 0.5) discard;
-		ALBEDO = vec3(0.02, 0.03, 0.02);
-	} else {
-		vec3 c = COLOR.rgb * (0.82 + 0.36 * v_seed);
-		int bits = int(v_state.w + 0.5);
-		if ((bits & 2) != 0) c = mix(c, vec3(0.25, 0.65, 1.0), 0.6);
-		if ((bits & 1) != 0) c = mix(c, vec3(1.0, 0.3, 0.02), 0.35 + 0.25 * sin(TIME * 14.0 + v_wp.y * 9.0));
-		if ((bits & 4) != 0) c = mix(c, vec3(0.3, 1.0, 0.3), 0.3);
-		if ((pose == 8 || pose == 9) && v_state.x == 3.0) c = mix(c, vec3(1.0, 0.1, 0.05), step(0.0, sin(v_state.y * 40.0)) * 0.7);
-		ALBEDO = c;
-		if (COLOR.a < 0.5) EMISSION = COLOR.rgb * 1.6;
-		if (v_state.z > 0.05) EMISSION = vec3(v_state.z * 0.8);
-		// Bright rim, so silhouettes stay readable inside the crowd.
-		float rim = smoothstep(0.62, 0.68, 1.0 - max(dot(NORMAL, VIEW), 0.0));
-		ALBEDO += rim * 0.12;
-	}
+	bool metal = COLOR.a < 0.85;
+	vec3 c = COLOR.rgb * (0.88 + 0.24 * v_seed);
+	int bits = int(v_state.w + 0.5);
+	if ((bits & 2) != 0) c = mix(c, vec3(0.25, 0.65, 1.0), 0.6);
+	if ((bits & 1) != 0) c = mix(c, vec3(1.0, 0.3, 0.02), 0.35 + 0.25 * sin(TIME * 14.0 + v_wp.y * 9.0));
+	if ((bits & 4) != 0) c = mix(c, vec3(0.3, 1.0, 0.3), 0.3);
+	if ((pose == 8 || pose == 9) && v_state.x == 3.0) c = mix(c, vec3(1.0, 0.1, 0.05), smoothstep(-0.2, 0.2, sin(v_state.y * 40.0)) * 0.7);
+	ALBEDO = painted(c, v_up + (v_wp.y / model_height - 0.55) * 0.7, v_ao, 26.0);
+	ROUGHNESS = metal ? 0.3 : 1.0;
+	EMISSION = rim_light(NORMAL, VIEW, v_up) * (0.35 + c * 1.3);
+	if (COLOR.a < 0.35) EMISSION = COLOR.rgb * 2.2;
+	EMISSION += vec3(1.0, 0.9, 0.75) * smoothstep(0.05, 1.0, v_state.z) * mix(0.12, 0.5, smoothstep(1.5, 7.0, v_vd)); // gentle up close, or a crowd turns the screen white
 }

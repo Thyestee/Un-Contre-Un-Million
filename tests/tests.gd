@@ -32,13 +32,13 @@ func _ready() -> void:
 	check(sums, "la composition de chaque vague fait exactement le bon total")
 	check(grows, "chaque vague est plus grande que la précédente")
 	var last := Waves.compose(Waves.LAST, 3)
-	check(not 0 in last, "la vague finale réunit les 20 classes")
+	check(not last.has(0), "la vague finale réunit toutes les classes")
 	check([Waves.souls(0), Waves.souls(1), Waves.souls(2), Waves.souls(3), Waves.souls(50)] == [0, 1, 3, 6, 1275], "âmes : 1, puis 2 de plus, puis 3 de plus...")
 
 	var races := {}
 	for e in Bestiary.LIST:
 		races[e.race] = races.get(e.race, 0) + 1
-	check(races == {0: 4, 1: 4, 2: 4, 3: 4, 4: 4}, "4 classes pour chacune des 5 races")
+	check(races.size() == 5 and races.values().min() >= 2, "plusieurs classes pour chacune des 5 races")
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1
@@ -72,12 +72,63 @@ func _ready() -> void:
 	G.equip(G.equipped[1], 0)
 	check(G.equipped[0] >= 0 and G.equipped[0] != G.equipped[1], "la même arme n'occupe pas les deux mains")
 
+	# Levels and perks: only for the run
+	G.reset_run([])
+	G.persist = false
+	G.gain_kills(Perks.need(1) + Perks.need(2), "arc")
+	check(G.level == 3 and G.pending == 2, "les ennemis tués font monter de niveau")
+	var offer := G.perk_choices()
+	check(offer.size() == 2 and offer[0] != offer[1] and G.perk_choices() == offer, "2 perks différents, inchangés tant qu'on n'a pas choisi")
+	G.soul_levels = {voie = 1}
+	G.take_perk(offer[0])
+	check(G.pending == 1 and G.perk_choices().size() == 3, "l'amélioration à 1 000 âmes ajoute un troisième choix")
+	G.take_perk(G.perk_choices()[0])
+	check(Relics.soul_cost("voie", 0) == 1000 and Relics.SOULS.voie.max == 1, "la troisième voie coûte 1 000 âmes, une seule fois")
+	G.soul_levels = {}
+	var known := true
+	for id in Perks.LIST:
+		for key in Perks.LIST[id].stats:
+			known = known and Stats.TEXT.has(key)
+	for id in Relics.LIST:
+		for key in Relics.LIST[id].stats:
+			known = known and Stats.TEXT.has(key) and not Stats.text(key, 1.0).is_empty()
+
+	# Masteries: for good
+	var shaped: bool = Talents.TREES.keys() == Weapons.TYPES.keys()
+	for type in Talents.TREES:
+		shaped = shaped and Talents.TREES[type].size() == 3
+		for b in Talents.TREES[type]:
+			shaped = shaped and b.nodes.size() == 5
+			for n in b.nodes:
+				for key in n[2]:
+					known = known and Stats.TEXT.has(key)
+	check(known, "chaque bonus de perk, relique ou talent existe et a un texte")
+	check(shaped, "chaque type d'arme a 3 spécialisations de 5 talents")
+	check(Talents.level(2_000_000_000) == 50, "la maîtrise plafonne au niveau 50")
+	G.mastery = {epee = 2_000_000_000}
+	G.talents = {}
+	var plain: float = G.stats.dmg_mult
+	check(not G.learn("epee", 0, 4), "le dernier talent demande 20 points dans sa voie")
+	for n in 4:
+		for i in 5:
+			G.learn("epee", 0, n)
+	check(G.learn("epee", 0, 4) and not G.learn("epee", 0, 4) and G.talent_points("epee") == 29, "une voie complète coûte 21 points")
+	check(G.stats.dmg_mult > plain and G.stats.perfect > 0, "les talents comptent avec l'arme en main")
+	check(not G.learn("arc", 0, 1), "pas de talent sans maîtrise")
+	G.checkpoint()
+	var xp: float = G.xp
+	G.gain_kills(5000, "epee")
+	G.abandon_wave()
+	check(G.level == 3 and G.xp == xp and G.pending == 0, "abandonner une vague rend le niveau du départ")
+
 	G.wave = 11
 	G.souls = 0
 	G.relics = {pain = 3}
-	var kept: Dictionary = G.weapons[4]
+	var kept := Weapons.roll(10, 0.0, 0.0, G.rng, "", 3)
+	G.weapons.append(kept)
 	check(G.prestige([kept]) == 55 and G.souls == 55, "10 vagues terminées = 55 âmes")
-	check(G.wave == 1 and G.gold == 0 and G.relics.is_empty() and G.weapons.size() == 1, "le prestige remet l'expédition à zéro")
+	check(G.wave == 1 and G.gold == 0 and G.relics.is_empty() and G.weapons.size() == 1 and G.level == 1 and G.perks.is_empty(), "le prestige remet l'expédition à zéro")
+	check(Talents.spent(G.talents.epee) == 21, "maîtrises et talents survivent au prestige")
 	G.souls = 1000
 	G.buy_soul("coffre")
 	G.weapons.append(kept)
@@ -91,11 +142,20 @@ func _ready() -> void:
 	check(G.gold == 34 and G.wave == 5 and G.weapon(0).name == kept.name and G.lvl("destin") == 3, "la sauvegarde se relit")
 	G.compute_stats()
 	check(G.stats.boom >= 18.0, "les reliques relues comptent dans les caractéristiques")
+	var v1 := []
+	for i in 20:
+		v1.append(i)
+	G.apply_save({souls = 5, kills_by_class = v1, settings = {fov = 80.0}})
+	check(Array(G.kills_by_class) == Bestiary.FROM_V1 and G.settings.fov == 100.0 and G.level == 1, "une sauvegarde de la version 0.1 se convertit")
+	G.apply_save({run_kills = 100, level = 1, pending = 0})
+	check(G.level > 5 and G.pending == G.level - 1, "une expédition de la version 0.1 en cours reçoit ses niveaux")
+	G.apply_save(JSON.parse_string(JSON.stringify({version = 2, perks = {forge = 2, inconnu = 1}, level = 7, talents = {arc = [[5, 1, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]]}, mastery = {arc = 900}})))
+	check(G.perks.size() == 1 and G.level == 7 and G.talents.arc[0][1] == 1 and Talents.spent(G.talents.arc) == 6, "niveau, perks et talents se relisent")
 	check(G.num(1234567) == "1 234 567", "format des nombres")
 	for id in Bestiary.LIST.size():
-		var m := EnemyModels.build(id)
-		if id % 5 == 0:
-			print("        %s : %d triangles" % [Bestiary.full_name(id), m.surface_get_array_index_len(0) / 3])
+		for far in ["", "_far"]:
+			var m: Mesh = load("res://models/enemy_%02d%s.res" % [id, far])
+			check(m != null and m.has_meta("joints") == (far == ""), "modèle %s%s" % [Bestiary.full_name(id), far])
 
 	print("%s" % ("Tout est bon." if _failed == 0 else "%d échec(s)." % _failed))
 	get_tree().quit(0 if _failed == 0 else 1)

@@ -26,7 +26,6 @@ var dashes := 2.0
 var air_jumps := 0
 var slot := 0
 var hurt_flash := 0.0
-var shake := 0.0
 var yaw := 0.0
 var pitch := 0.0
 
@@ -39,13 +38,18 @@ var in_dash := false
 var bot := false
 
 var cam := Camera3D.new()
-var _view := Node3D.new()
-var _model: MeshInstance3D
-var _swing := 1.0 # 0..1 while an attack animation plays
-var _swing_time := 0.3
-var _side := 1.0
-var _bob := 0.0
+var view := ViewModel.new()
+var grounded := true
+var bob := 0.0
+var freeze := 0.0 # hitstop: animations stand still for this long
+var _jolt := Vector2.ZERO # screen shake, in pixels
+var _jolt_v := Vector2.ZERO
+var _frenzy := 0.0
+var _dive := 0.0 # the camera dips on landing
+var _dive_v := 0.0
+var _fall := 0.0
 var _leech := 0.0
+var _shown := {}
 
 
 func _ready() -> void:
@@ -53,7 +57,9 @@ func _ready() -> void:
 	cam.near = 0.05
 	cam.far = 420.0
 	cam.current = true
-	cam.add_child(_view)
+	cam.keep_aspect = Camera3D.KEEP_WIDTH
+	view.player = self
+	cam.add_child(view)
 	refresh_weapon()
 	respawn()
 
@@ -74,11 +80,9 @@ func refresh_weapon() -> void:
 		slot = 0
 	G.compute_stats(slot)
 	hp = minf(hp, G.stats.max_hp)
-	if _model:
-		_model.queue_free()
-	_model = WeaponModels.build(weapon())
-	_view.add_child(_model)
-	_swing = 1.0
+	if weapon() != _shown: # stats change far more often than weapons
+		_shown = weapon()
+		view.show_weapon(_shown)
 
 
 func weapon() -> Dictionary:
@@ -145,29 +149,32 @@ func _process(delta: float) -> void:
 	if alive:
 		_move(delta)
 		if active or bot:
-			if in_attack:
+			arsenal.hold_special(in_special, in_attack)
+			if in_attack and not arsenal.aiming:
 				arsenal.attack()
-			if in_special:
-				arsenal.special()
 		hp = minf(hp + G.stats.max_hp * G.stats.regen / 100.0 * delta, G.stats.max_hp)
 		_leech = minf(_leech + G.stats.max_hp * 0.13 * delta, G.stats.max_hp * 0.2)
 	invincible -= delta
 	slow = maxf(slow - delta, 0.0)
 	poison = maxf(poison - delta, 0.0)
 	hurt_flash = maxf(hurt_flash - delta * 2.0, 0.0)
-	shake = maxf(shake - delta * 2.5, 0.0)
+	_frenzy -= delta
+	freeze -= delta
 	_animate(delta)
 
 
 func _move(delta: float) -> void:
 	var dir := (flat_forward() * in_move.y + flat_forward().cross(Vector3.UP) * in_move.x).limit_length(1.0)
-	var speed: float = SPEED * G.stats.move_mult * (0.5 if slow > 0.0 else 1.0)
+	var speed: float = SPEED * G.stats.move_mult * (0.5 if slow > 0.0 and G.stats.unmoved <= 0 else 1.0)
 	var floor_y := Arena.ground(position.x, position.z)
-	var grounded := position.y <= floor_y + 0.02 and vel.y <= 0.0
+	var was := grounded
+	grounded = position.y <= floor_y + 0.02 and vel.y <= 0.0
 	dashes = minf(dashes + delta / (2.2 * G.stats.cdr_mult), G.stats.dash)
 	if in_dash and dashes >= 1.0 and dash_time <= 0.0:
 		dashes -= 1.0
 		dash(dir if dir.length() > 0.1 else flat_forward(), 0.2)
+		if G.stats.dashburst > 0:
+			arsenal.dash_blast(G.stats.dashburst / 100.0)
 	if grounded:
 		air_jumps = int(G.stats.jump)
 	if in_jump and (grounded or air_jumps > 0):
@@ -196,9 +203,14 @@ func _move(delta: float) -> void:
 	floor_y = Arena.ground(position.x, position.z)
 	if position.y < floor_y or (grounded and position.y < floor_y + 0.35):
 		position.y = floor_y
+		_fall = vel.y
 		vel.y = 0.0
+	if grounded and not was:
+		_dive_v += clampf(_fall * 0.07, -1.1, -0.15)
+		if _fall < -6.0:
+			arsenal.fx.dust(position, 1.3)
 	if grounded:
-		_bob += Vector2(vel.x, vel.z).length() * delta * 1.35
+		bob += Vector2(vel.x, vel.z).length() * delta * 1.35
 
 
 func dash(dir: Vector3, time: float) -> void:
@@ -216,14 +228,19 @@ func hurt(damage: float, flags: int, knock: Vector2) -> void:
 	if damage <= 0.0 or invincible > 0.0:
 		return
 	invincible = HURT_PAUSE
-	hp -= damage * G.stats.taken_mult
+	var taken: float = damage * G.stats.taken_mult
+	if hp < G.stats.max_hp * 0.35:
+		taken *= maxf(1.0 - G.stats.rampart / 100.0, 0.2)
+	hp -= taken
+	if G.stats.thorns > 0 and hp > 0.0:
+		arsenal.nova(4.5 * G.stats.area_mult, G.stats.thorns)
 	hurt_flash = 1.0
-	shake = minf(shake + (0.9 if flags & 4 else 0.35), 1.2)
+	jolt(8.0 if flags & 4 else 4.0)
 	if flags & 1:
 		slow = 1.0
 	if flags & 2:
 		poison = 0.6
-	if not flags & 8:
+	if not flags & 8 and G.stats.unmoved <= 0:
 		var k := knock.limit_length(16.0)
 		push += Vector3(k.x, 0, k.y)
 	Sfx.play("hurt", 0.8 if flags & 4 else 1.0)
@@ -251,66 +268,37 @@ func _use_phoenix() -> void:
 func on_kills(n: int) -> void:
 	if not alive:
 		return
+	_frenzy = 3.0
 	var heal: float = minf(G.stats.max_hp * G.stats.leech / 100.0 * n / 10.0, _leech)
 	_leech -= heal
 	hp = minf(hp + heal, G.stats.max_hp)
 
 
-func play_swing(time: float) -> void:
-	_swing = 0.0
-	_swing_time = time
-	_side = -_side
+## Attack speed gained by killing.
+func frenzy() -> float:
+	return 1.0 + (G.stats.frenzy / 100.0 if _frenzy > 0.0 else 0.0)
 
 
-func swing_side() -> float:
-	return _side
+## Kicks the screen by `px` pixels; the shake dies out like a spring.
+func jolt(px: float) -> void:
+	var a := randf() * TAU
+	_jolt_v = (_jolt_v + Vector2(cos(a), sin(a)) * px * 58.0).limit_length(9.0 * 58.0)
 
 
 func _animate(delta: float) -> void:
-	var t := Time.get_ticks_msec() / 1000.0
+	if freeze > 0.0:
+		return
+	# Springs run in small steps: a slow frame would make them explode.
+	for i in ceili(delta * 120.0):
+		var dt := minf(delta - i / 120.0, 1.0 / 120.0)
+		_dive_v += (-_dive * 170.0 - _dive_v * 16.0) * dt
+		_dive += _dive_v * dt
+		_jolt_v += (-_jolt * 1900.0 - _jolt_v * 26.0) * dt
+		_jolt += _jolt_v * dt
 	cam.position = Vector3(0, HEIGHT if alive else lerpf(cam.position.y, 0.35, minf(delta * 4.0, 1.0)), 0)
-	cam.position.y += sin(_bob * 2.0) * 0.035
-	var s := shake * shake * 0.05
-	cam.rotation = Vector3(pitch + sin(t * 41.0) * s, yaw + sin(t * 37.0) * s, sin(t * 29.0) * s + (0.0 if alive else 0.5))
-	cam.fov = lerpf(cam.fov, G.settings.fov + (10.0 if dash_time > 0.0 else 0.0), minf(delta * 12.0, 1.0))
-
-	_swing = minf(_swing + delta / _swing_time, 1.0)
-	var w := weapon()
-	var anim: String = Weapons.TYPES[w.type].anim
-	var pos := Vector3(0.40, -0.38, -0.72)
-	var rot := Vector3(-0.45, 0.15, -0.12)
-	var k := _swing
-	match anim:
-		"slash":
-			if k < 1.0:
-				var e := smoothstep(0.0, 0.45, k)
-				var back := smoothstep(0.5, 1.0, k)
-				rot += Vector3(-0.35, 0, lerpf(1.0, -1.25, e) * _side) * (1.0 - back)
-				pos += Vector3(lerpf(0.35, -0.6, e) * _side - 0.3, 0.0, -0.1) * (1.0 - back)
-		"chop":
-			pos += Vector3(0, -0.06, 0)
-			if k < 1.0:
-				var e := lerpf(0.75, -1.35, smoothstep(0.1, 0.4, k)) if k < 0.5 else lerpf(-1.35, 0.0, smoothstep(0.55, 1.0, k))
-				rot.x += e
-				pos += Vector3(-0.2, 0.15, -0.1) * sin(k * PI)
-		"thrust":
-			rot = Vector3(-1.32, 0.06, 0)
-			pos = Vector3(0.36, -0.34, -0.35)
-			if k < 1.0:
-				pos.z -= sin(pow(k, 0.55) * PI) * 0.75
-		"shoot":
-			rot = Vector3(0, 0.03, 0.12)
-			pos = Vector3(0.24, -0.24, -0.72)
-			if w.type == "arc":
-				rot.z = -0.45
-			pos.z += (1.0 - k) * (1.0 - k) * 0.16
-			rot.x += (1.0 - k) * (1.0 - k) * 0.18
-		"cast":
-			rot.x -= sin(k * PI) * 0.7
-			pos.z -= sin(k * PI) * 0.16
-	pos += Vector3(cos(_bob) * 0.018, -absf(sin(_bob)) * 0.02, 0)
-	if dash_time > 0.0:
-		pos.y -= 0.12
-	_view.visible = alive and (active or bot)
-	_view.position = _view.position.lerp(pos, minf(delta * 40.0, 1.0))
-	_view.rotation = rot
+	cam.position.y += sin(bob * 2.0) * 0.03 + clampf(_dive, -0.3, 0.1)
+	var px := deg_to_rad(cam.fov) / 1600.0
+	cam.rotation = Vector3(pitch + _jolt.y * px, yaw + _jolt.x * px, 0.0 if alive else 0.5)
+	cam.fov = lerpf(cam.fov, G.settings.fov + (8.0 if dash_time > 0.0 else 0.0), minf(delta * 12.0, 1.0))
+	view.visible = alive and (active or bot)
+	view.update(delta, arsenal.aiming)

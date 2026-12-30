@@ -11,13 +11,17 @@ signal effect(pos: Vector3, radius: float, kind: int)
 signal shot_hit(slot: int, count: int)
 signal killed(count: int)
 
-const CLASSES := 20
+const CLASSES := 14
 const MAX_SHAPES := 64
 const MAX_OBSTACLES := 96
-const MAX_PROJ := 4096
-const OUT_WORDS := 712 + 32 * 8
+const MAX_GAS := 512
+const OUT_WORDS := 1064
 const O_TARGET := 52
 const O_SHAPE := 72
+const O_CLAIM := 968
+const O_NEAR_N := 1032
+const O_NEAR_R := 1048
+const NEAR_FAR := 24.0 # beyond this distance the light models are always used
 const FAR := 0xffffffff
 
 var rd: RenderingDevice
@@ -30,18 +34,25 @@ var total_spawned := 0
 var alive := 0
 var near_dist := 1e9
 var near_dir := Vector3.FORWARD # flat world direction to the nearest enemy
+var exec := 0.0 # hits kill below this share of life
+var frozen := 0.0 # hitstop: the horde stands still for this long
 
 var _slots := PackedInt32Array()
 var _offsets := PackedInt32Array()
 var _active := PackedInt32Array()
 var _mm: Array[MultiMesh] = []
-var _proj_mm: MultiMesh
+var _near_mm: Array[MultiMesh] = []
+var _near_rid: Array[RID] = []
+var _near_r := PackedFloat32Array()
+var _near_cap := 64
+var _gas_mm: MultiMesh
+var _decals: MultiMesh
 var _buf := {}
 var _pipe := {}
 var _shader := {}
 var _set0 := {}
 var _set1: Array[RID] = []
-var _set1_proj: RID
+var _set1_gas: RID
 var _shapes: Array = []
 var _next_id := 1
 var _frame := 0
@@ -58,6 +69,7 @@ var _mult := Vector3.ONE
 
 func setup(cap: int, obstacles: PackedVector4Array) -> bool:
 	alive_cap = cap
+	_near_cap = clampi(roundi(sqrt(cap) * 1.3), 48, 144)
 	rd = RenderingServer.get_rendering_device()
 	if rd == null:
 		return false
@@ -66,15 +78,17 @@ func setup(cap: int, obstacles: PackedVector4Array) -> bool:
 	for id in CLASSES:
 		var d: Dictionary = Bestiary.LIST[id]
 		@warning_ignore("integer_division")
-		var n: int = maxi(128, cap / (16 if Bestiary.is_ogre(id) else 5))
+		var n: int = maxi(128, cap / (14 if Bestiary.is_ogre(id) else 4))
 		_slots.append(n)
 		_offsets.append(slots)
 		slots += n
-		defs.append_array([d.hp, d.speed, d.radius, d.height, d.dmg, d.reach, d.windup, d.cd, 1.0, d.resist, d.aoe, 0.0])
+		defs.append_array([d.hp, d.speed, d.radius, d.height, d.dmg, d.reach, d.windup, d.cd, 1.0, d.resist, d.aoe, d.tele])
 	_active.resize(CLASSES)
 	_remaining.resize(CLASSES)
 	_targets.resize(CLASSES)
 	_kills_seen.resize(CLASSES)
+	_near_r.resize(CLASSES)
+	_near_r.fill(12.0)
 
 	_buf.params = rd.uniform_buffer_create(80)
 	_buf.classes = _storage(defs.to_byte_array())
@@ -89,9 +103,9 @@ func setup(cap: int, obstacles: PackedVector4Array) -> bool:
 		var o := obstacles[i] if i < obstacles.size() else Vector4.ZERO
 		ob.append_array([o.x, o.y, o.z, o.w])
 	_buf.obstacles = _storage(ob.to_byte_array())
-	_buf.proj = rd.storage_buffer_create(MAX_PROJ * 48, _zeros(MAX_PROJ * 48))
+	_buf.gas = rd.storage_buffer_create(MAX_GAS * 32, _zeros(MAX_GAS * 32))
 
-	for name_ in ["grid", "enemies", "projectiles"]:
+	for name_ in ["grid", "enemies", "gas"]:
 		var file: RDShaderFile = load("res://shaders/horde_%s.glsl" % name_)
 		var spirv := file.get_spirv()
 		if spirv.compile_error_compute != "":
@@ -104,25 +118,29 @@ func setup(cap: int, obstacles: PackedVector4Array) -> bool:
 		_set0[name_] = rd.uniform_set_create(_uniforms(), _shader[name_], 0)
 
 	var huge := AABB(Vector3(-200, -50, -200), Vector3(400, 150, 400))
+	_decals = _multimesh(_quad(), preload("res://shaders/decal.gdshader"), {}, slots, huge)
 	for id in CLASSES:
 		var d: Dictionary = Bestiary.LIST[id]
-		var mat := ShaderMaterial.new()
-		mat.shader = preload("res://shaders/enemy.gdshader")
-		mat.set_shader_parameter("pose", d.pose)
-		mat.set_shader_parameter("model_height", d.height)
-		mat.set_shader_parameter("telegraph", d.tele)
-		_mm.append(_multimesh(EnemyModels.build(id), mat, _slots[id], huge))
-		_set1.append(_mm_set(_mm[id], "enemies"))
+		var look := {pose = d.pose, model_height = d.height}
+		var joints: Resource = load("res://models/enemy_%02d.res" % id)
+		look.joints = joints.get_meta("joints")
+		_mm.append(_multimesh(load("res://models/enemy_%02d_far.res" % id), preload("res://shaders/enemy.gdshader"), look, _slots[id], huge))
+		_near_mm.append(_multimesh(joints, preload("res://shaders/enemy.gdshader"), look, _near_cap, huge))
+		_near_rid.append(RenderingServer.multimesh_get_buffer_rd_rid(_near_mm[id].get_rid()))
+		_set1.append(_mm_set([_mm[id], _near_mm[id], _decals], "enemies"))
 		_mm[id].visible_instance_count = 0
-	var pm := ShaderMaterial.new()
-	pm.shader = preload("res://shaders/projectile.gdshader")
-	_proj_mm = _multimesh(EnemyModels.projectiles(), pm, MAX_PROJ, huge)
-	_set1_proj = _mm_set(_proj_mm, "projectiles")
+		_near_mm[id].visible_instance_count = 0
+	_gas_mm = _multimesh(_puffs(), preload("res://shaders/gas.gdshader"), {}, MAX_GAS, huge)
+	_set1_gas = _mm_set([_gas_mm], "gas")
 	ok = true
 	return true
 
 
-func _multimesh(mesh: Mesh, mat: Material, count: int, aabb: AABB) -> MultiMesh:
+func _multimesh(mesh: Mesh, shader: Shader, look: Dictionary, count: int, aabb: AABB) -> MultiMesh:
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	for key in look:
+		mat.set_shader_parameter(key, look[key])
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
@@ -141,17 +159,39 @@ func _multimesh(mesh: Mesh, mat: Material, count: int, aabb: AABB) -> MultiMesh:
 	return mm
 
 
-func _mm_set(mm: MultiMesh, shader: String) -> RID:
-	var u := RDUniform.new()
-	u.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
-	u.binding = 0
-	u.add_id(RenderingServer.multimesh_get_buffer_rd_rid(mm.get_rid()))
-	return rd.uniform_set_create([u], _shader[shader], 1)
+func _mm_set(list: Array, shader: String) -> RID:
+	var uniforms: Array[RDUniform] = []
+	for mm: MultiMesh in list:
+		var u := RDUniform.new()
+		u.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
+		u.binding = uniforms.size()
+		u.add_id(RenderingServer.multimesh_get_buffer_rd_rid(mm.get_rid()))
+		uniforms.append(u)
+	return rd.uniform_set_create(uniforms, _shader[shader], 1)
+
+
+## Unit square on the ground, cut finely enough to follow the terrain.
+static func _quad() -> Mesh:
+	var q := PlaneMesh.new()
+	q.size = Vector2(2, 2)
+	q.subdivide_width = 3
+	q.subdivide_depth = 3
+	return q
+
+
+## A unit toxic cloud: a few soft puffs.
+static func _puffs() -> Mesh:
+	var k := MeshKit.new()
+	for i in 9:
+		var a := i * 2.4
+		var r := 0.0 if i == 0 else 0.62
+		k.ball(Vector3(cos(a) * r, 0.2 + 0.07 * (i % 3), sin(a) * r), Vector3(0.4, 0.3, 0.4), Palette.GREEN if i % 2 else Palette.GOLD, 12, 8)
+	return k.commit()
 
 
 func _uniforms() -> Array[RDUniform]:
 	var list: Array[RDUniform] = []
-	var names := ["params", "classes", "enemies", "out", "grid", "buffs", "shapes", "obstacles", "proj"]
+	var names := ["params", "classes", "enemies", "out", "grid", "buffs", "shapes", "obstacles", "gas"]
 	for i in names.size():
 		var u := RDUniform.new()
 		u.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER if i == 0 else RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
@@ -171,6 +211,15 @@ static func _zeros(n: int) -> PackedByteArray:
 	return b
 
 
+## Stops the simulation, waits until no readback is pending, then calls `done`.
+func retire(done: Callable) -> void:
+	ok = false
+	visible = false
+	for i in 5:
+		await get_tree().process_frame
+	done.call()
+
+
 func _exit_tree() -> void:
 	if rd == null:
 		return
@@ -184,7 +233,7 @@ func _exit_tree() -> void:
 # --- Waves ---------------------------------------------------------------------
 
 func clear() -> void:
-	for b in ["enemies", "proj", "buffs"]:
+	for b in ["enemies", "gas", "buffs"]:
 		rd.buffer_clear(_buf[b], 0, _size_of(b))
 	rd.buffer_clear(_buf.out, 0, OUT_WORDS * 4)
 	_remaining.fill(0)
@@ -203,7 +252,7 @@ func clear() -> void:
 func _size_of(b: String) -> int:
 	match b:
 		"enemies": return (_offsets[CLASSES - 1] + _slots[CLASSES - 1]) * 96
-		"proj": return MAX_PROJ * 48
+		"gas": return MAX_GAS * 32
 		_: return 1024 * 4
 
 
@@ -216,6 +265,7 @@ func start_wave(counts: PackedInt32Array, mult: Vector3) -> void:
 		total += counts[id]
 		_active[id] = mini(_slots[id], counts[id])
 		_mm[id].visible_instance_count = _active[id]
+		_near_mm[id].visible_instance_count = mini(_active[id], _near_cap)
 	# Small waves trickle in over 12 s; big ones refill the field as fast as you empty it.
 	_rate = clampf(total / 12.0, 3.0, alive_cap / 2.5)
 	_budget = minf(total * 0.25, alive_cap * 0.25)
@@ -266,8 +316,15 @@ func cone(pos: Vector3, dir: Vector3, reach: float, half_angle: float, hit: Dict
 	_push(pos, 1.0, dir, reach, cos(deg_to_rad(minf(half_angle, 180.0))), hit, id, -1)
 
 
-func line(a: Vector3, b: Vector3, radius: float, hit: Dictionary, id := 0, slot := -1) -> void:
-	_push(a, 2.0, b, radius, 0.0, hit, id, slot)
+## `limit`: how many enemies this shot may still hit in its whole flight (0 = no limit).
+func line(a: Vector3, b: Vector3, radius: float, hit: Dictionary, id := 0, slot := -1, limit := 0) -> void:
+	_push(a, 2.0, b, radius, 0.0, hit, id, slot + 64 * limit if slot >= 0 else -1)
+
+
+## A shot slot is reused: forget what its previous owner hit.
+func reset_slot(slot: int) -> void:
+	if ok:
+		rd.buffer_update(_buf.out, (O_CLAIM + slot) * 4, 4, _zeros(4))
 
 
 func _push(a: Vector3, type: float, b: Vector3, size: float, angle: float, hit: Dictionary, id: int, slot: int) -> void:
@@ -282,6 +339,9 @@ func step(delta: float, player_pos: Vector3, player_vel: Vector3, player_alive: 
 	if not ok:
 		return
 	var dt := minf(delta, 1.0 / 20.0)
+	if frozen > 0.0:
+		frozen -= delta
+		dt = 0.0
 	_time += dt
 	_frame += 1
 	_spawn(dt)
@@ -295,7 +355,7 @@ func step(delta: float, player_pos: Vector3, player_vel: Vector3, player_alive: 
 		player_pos.x, player_pos.y, player_pos.z, 1.25,
 		player_vel.x, player_vel.y, player_vel.z, 1.0 if player_alive else 0.0,
 		_time, dt, float(_frame % 1000000), float(randi() % 100000),
-		_mult.x, _mult.y, _mult.z, 0.0,
+		_mult.x, _mult.y, _mult.z, exec,
 		inner, outer, float(n), float(_obstacles)]).to_byte_array())
 	if n > 0:
 		var data := PackedFloat32Array()
@@ -308,6 +368,11 @@ func step(delta: float, player_pos: Vector3, player_vel: Vector3, player_alive: 
 	rd.buffer_update(_buf.out, 8, 40, PackedInt32Array([0, _frame, 0, 0, 0, 0, 0, 0, 0, FAR]).to_byte_array())
 	rd.buffer_update(_buf.out, O_TARGET * 4, CLASSES * 4, _targets.to_byte_array())
 	rd.buffer_clear(_buf.out, O_SHAPE * 4, 128 * 4)
+	rd.buffer_update(_buf.out, O_NEAR_N * 4, 64, _zeros(64))
+	rd.buffer_update(_buf.out, O_NEAR_R * 4, CLASSES * 4, _near_r.to_byte_array())
+	for id in CLASSES:
+		if _active[id] > 0:
+			rd.buffer_clear(_near_rid[id], 0, _near_cap * 64)
 	rd.buffer_clear(_buf.grid, 0, 256 * 256 * 16)
 
 	var list := rd.compute_list_begin()
@@ -327,12 +392,11 @@ func step(delta: float, player_pos: Vector3, player_vel: Vector3, player_alive: 
 	rd.compute_list_end()
 
 	list = rd.compute_list_begin()
-	rd.compute_list_bind_compute_pipeline(list, _pipe.projectiles)
-	rd.compute_list_bind_uniform_set(list, _set0.projectiles, 0)
-	rd.compute_list_bind_uniform_set(list, _set1_proj, 1)
-	rd.compute_list_set_push_constant(list, PackedInt32Array([0, 0, MAX_PROJ, 0]).to_byte_array(), 16)
+	rd.compute_list_bind_compute_pipeline(list, _pipe.gas)
+	rd.compute_list_bind_uniform_set(list, _set0.gas, 0)
+	rd.compute_list_bind_uniform_set(list, _set1_gas, 1)
 	@warning_ignore("integer_division")
-	rd.compute_list_dispatch(list, MAX_PROJ / 64, 1, 1)
+	rd.compute_list_dispatch(list, MAX_GAS / 64, 1, 1)
 	rd.compute_list_end()
 
 	rd.buffer_get_data_async(_buf.out, _on_readback)
@@ -341,7 +405,7 @@ func step(delta: float, player_pos: Vector3, player_vel: Vector3, player_alive: 
 func _dispatch(list: int, id: int) -> void:
 	if _active[id] <= 0:
 		return
-	rd.compute_list_set_push_constant(list, PackedInt32Array([id, _offsets[id], _active[id], 0]).to_byte_array(), 16)
+	rd.compute_list_set_push_constant(list, PackedInt32Array([id, _offsets[id], _active[id], _near_cap]).to_byte_array(), 16)
 	rd.compute_list_dispatch(list, ceili(_active[id] / 64.0), 1, 1)
 
 
@@ -349,6 +413,9 @@ func _on_readback(data: PackedByteArray) -> void:
 	if not is_inside_tree() or data.decode_u32(12) < _epoch:
 		return
 	alive = data.decode_u32(36)
+	for id in CLASSES: # widen or narrow the detailed zone so that it is just full
+		var used := data.decode_u32((O_NEAR_N + id) * 4)
+		_near_r[id] = clampf(_near_r[id] * (0.94 if used > _near_cap else 1.02 if used < _near_cap * 0.8 else 1.0), 2.0, NEAR_FAR)
 	var near := data.decode_u32(44)
 	if near != FAR:
 		near_dist = (near >> 12) / 64.0

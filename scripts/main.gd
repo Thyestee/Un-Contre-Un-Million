@@ -31,7 +31,6 @@ var _over_wait := -1.0
 var _time := 0.0
 var _wave_time := 0.0
 var _orbit := 0.0
-var _gold_before := 0
 var _bot: Autoplay
 var _bot_waves := 0
 
@@ -54,7 +53,7 @@ func _ready() -> void:
 	player.arsenal = arsenal
 	add_child(player)
 	add_child(arsenal)
-	_ink()
+	Look.ink(player.cam)
 
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -82,8 +81,13 @@ func _ready() -> void:
 	menu.play.connect(_enter_camp.bind(-1))
 	menu.resume.connect(_set_paused.bind(false))
 	menu.quit_to_title.connect(_to_title)
+	menu.quit_game.connect(_quit)
+	get_tree().auto_accept_quit = false
 	menu.settings_changed.connect(_apply_settings)
 	G.changed.connect(player.refresh_weapon)
+	G.mastered.connect(func(type: String, level: int):
+		hud.note("Maîtrise %s : niveau %d, un point de talent" % [Weapons.TYPES[type].name, level])
+		Sfx.play("reveal", 0.8, -8.0))
 	_apply_settings()
 
 	if not horde.ok:
@@ -144,7 +148,9 @@ func _simulate(souls: int) -> void:
 	for w in range(1, target + 1):
 		G.wave = w
 		if w > 1:
-			G.gold += Waves.count(w - 1)
+			G.gain_kills(Waves.count(w - 1), G.weapon(0).type)
+			while G.pending > 0:
+				G.take_perk(G.perk_choices().pick_random())
 		G.rerolls = 0
 		G.roll_offers()
 		Autoplay.shop()
@@ -153,54 +159,10 @@ func _simulate(souls: int) -> void:
 
 
 func _environment() -> void:
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-42, 38, 0)
-	sun.light_color = Color("fff0d2")
-	sun.light_energy = 1.35
-	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 130.0
-	sun.shadow_bias = 0.06
-	add_child(sun)
-	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	var sky := Sky.new()
-	var mat := ShaderMaterial.new()
-	mat.shader = preload("res://shaders/sky.gdshader")
-	sky.sky_material = mat
-	sky.radiance_size = Sky.RADIANCE_SIZE_64
-	sky.process_mode = Sky.PROCESS_MODE_QUALITY
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("8a93c9")
-	env.ambient_light_energy = 0.62
-	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
-	env.fog_enabled = true
-	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.fog_light_color = Color("f0c795")
-	env.fog_depth_begin = 60.0
-	env.fog_depth_end = 330.0
-	env.fog_density = 0.7
-	env.fog_sky_affect = 0.0
+	add_child(Look.sun())
 	var node := WorldEnvironment.new()
-	node.environment = env
+	node.environment = Look.environment()
 	add_child(node)
-
-
-## The comic outlines: a full-screen quad drawn after everything else.
-func _ink() -> void:
-	var quad := MeshInstance3D.new()
-	var mesh := QuadMesh.new()
-	mesh.size = Vector2(1, 1)
-	quad.mesh = mesh
-	var mat := ShaderMaterial.new()
-	mat.shader = preload("res://shaders/ink.gdshader")
-	mat.render_priority = 127
-	quad.material_override = mat
-	quad.extra_cull_margin = 16384.0
-	quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	player.cam.add_child(quad)
-	quad.position.z = -1.0
 
 
 func _apply_settings() -> void:
@@ -222,9 +184,8 @@ func _mouse(captured: bool) -> void:
 
 func _to_title() -> void:
 	_set_paused(false)
-	# An abandoned wave starts over, so its gold is not kept.
 	if state == State.WAVE:
-		G.gold = _gold_before
+		G.abandon_wave()
 	state = State.TITLE
 	horde.clear()
 	arsenal.reset()
@@ -268,7 +229,7 @@ func _start_wave() -> void:
 	# A new horde size chosen in the options needs fresh GPU buffers.
 	if G.HORDE_SIZES[int(G.settings.horde)] != horde.alive_cap:
 		_swap_horde()
-	_gold_before = G.gold
+	G.checkpoint()
 	state = State.WAVE
 	hud.visible = true
 	camp.visible = false
@@ -305,7 +266,7 @@ func _swap_horde() -> void:
 	for s in signals:
 		for c in horde.get_signal_connection_list(s):
 			fresh.connect(s, c.callable)
-	horde.queue_free()
+	horde.retire(horde.queue_free)
 	horde = fresh
 	arsenal.horde = fresh
 	hud.horde = fresh
@@ -313,9 +274,7 @@ func _swap_horde() -> void:
 
 func _on_killed(n: int) -> void:
 	if state == State.WAVE or state == State.OVER:
-		G.add_gold(n) # one gold per enemy, always
-		G.total_kills += n
-		G.run_kills += n
+		G.gain_kills(n, player.weapon().type)
 		player.on_kills(n)
 
 
@@ -324,18 +283,18 @@ func _on_effect(pos: Vector3, radius: float, kind: int) -> void:
 		1:
 			fx.ring(pos, radius)
 			if pos.distance_to(player.position) < 25.0:
-				player.shake = minf(player.shake + 0.35, 1.0)
+				player.jolt(4.0)
 			Sfx.play("slam", 1.0, -6.0, 0.08)
 		2:
 			fx.blast(pos + Vector3.UP * 0.5, radius)
 			Sfx.play("boom", 1.2, -5.0, 0.08)
 		3:
-			fx.blast(pos + Vector3.UP * 0.5, radius, Color("dcff6a"), Color("6faa1e"))
+			fx.blast(pos + Vector3.UP * 0.5, radius, Palette.GREEN.lightened(0.5), Palette.GREEN)
 			Sfx.play("boom", 0.7, -8.0, 0.1)
 		4:
-			fx.ring(pos, radius, Color("c8ffd0"), Color("4fe06a"), 0.7)
+			fx.ring(pos, radius, Palette.BONE, Palette.GREEN, 0.7)
 		5:
-			fx.blast(pos + Vector3.UP, radius, Color("e8b0ff"), Color("8a3cff"), 0.35)
+			fx.blast(pos + Vector3.UP, radius, Palette.VIOLET.lightened(0.5), Palette.VIOLET, 0.35)
 			Sfx.play("teleport", 1.0, -10.0, 0.1)
 
 
@@ -366,7 +325,7 @@ func _ask_prestige() -> void:
 	menu.run_over("PRESTIGE", UiKit.SOUL, ["Retour à la vague 1, avec %s de plus." % _souls(gain)],
 		"Confirmer", _finish_run, func():
 			menu.visible = false
-			camp.show_camp(3))
+			camp.show_camp(Camp.ALTAR))
 
 
 func _finish_run(kept: Array) -> void:
@@ -377,7 +336,7 @@ func _finish_run(kept: Array) -> void:
 	player.respawn()
 	Sfx.play("soul" if gain > 0 else "click")
 	camp.after_run = true
-	_enter_camp(3)
+	_enter_camp(Camp.ALTAR)
 
 
 func _wave_done() -> void:
@@ -399,7 +358,25 @@ func _wave_done() -> void:
 		_enter_camp(1 if G.gold >= G.chest_price(Weapons.CHESTS[0]) else 0)
 	_bot_waves += 1
 	if G.args.has("bot-waves") and _bot_waves >= int(G.args["bot-waves"]):
-		get_tree().quit()
+		_quit()
+
+
+## A level was gained: time stops until its perk is chosen.
+func _level_up() -> void:
+	if player.bot:
+		while G.pending > 0:
+			G.take_perk(G.perk_choices().pick_random())
+		return
+	get_tree().paused = true
+	_mouse(false)
+	Sfx.play("level")
+	menu.level_up(G.perk_choices(), func(id: String):
+		G.take_perk(id)
+		fx.level_up(player.position)
+		if G.pending > 0:
+			_level_up()
+		else:
+			_set_paused(false))
 
 
 func _set_paused(on: bool) -> void:
@@ -433,11 +410,18 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				_start_wave()
 
 
+## Lets the graphics card finish its last answers: closing under them crashes the exported game.
+func _quit() -> void:
+	horde.retire(get_tree().quit)
+
+
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and state == State.WAVE and not _paused and player and not player.bot and not G.args.has("shot") and not G.args.has("keep-running"):
 		_set_paused(true)
-	elif what == NOTIFICATION_WM_CLOSE_REQUEST and state == State.CAMP:
-		G.save_game()
+	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if state != State.TITLE:
+			G.save_game()
+		_quit()
 
 
 func _process(delta: float) -> void:
@@ -445,6 +429,8 @@ func _process(delta: float) -> void:
 	if horde.ok:
 		var fighting := state == State.WAVE and player.alive
 		horde.step(delta, player.position, player.vel, fighting)
+	if state == State.WAVE and G.pending > 0 and player.alive:
+		_level_up()
 	if state == State.WAVE:
 		_wave_time += delta
 		if horde.finished() and _clear_wait < 0.0:
@@ -459,7 +445,7 @@ func _process(delta: float) -> void:
 		_over_wait -= delta
 		if _over_wait <= 0.0:
 			if G.args.has("bot-waves"):
-				get_tree().quit()
+				_quit()
 			else:
 				_show_death()
 	elif state == State.TITLE:
@@ -481,8 +467,8 @@ func _process(delta: float) -> void:
 	if G.args.has("max") and Time.get_ticks_msec() > 1000 * int(G.args["max"]):
 		print("[jeu] arrêt : vague %d après %.0f s, %d tués sur %d, vie %d/%d, %d présents, %d i/s" % [G.wave, _wave_time, horde.total_killed, horde.total, player.hp, G.stats.max_hp, horde.alive, Engine.get_frames_per_second()])
 		G.args.erase("max")
-		get_tree().quit()
-	if G.args.has("shot") and _time > float(G.args.get("shot-at", "3")):
+		_quit()
+	if G.args.has("shot") and horde.ok and _time > float(G.args.get("shot-at", "3")):
 		_screenshot()
 
 
@@ -496,4 +482,4 @@ func _screenshot() -> void:
 	else:
 		image.save_png(path)
 	print("[jeu] capture %s, %d i/s, %d présents" % [path, Engine.get_frames_per_second(), horde.alive])
-	get_tree().quit()
+	_quit()
