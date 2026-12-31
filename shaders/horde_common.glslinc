@@ -3,15 +3,15 @@ struct Enemy {
 	vec4 p; // position, yaw
 	vec4 v; // velocity, hp
 	vec4 s; // state, time in state, cooldown, seed
-	vec4 m; // hit flash, last hit id, walk phase, time left covered in frost
+	vec4 m; // hit flash (above 1: electrified), last hit id, walk phase, time left covered in frost
 	vec4 e; // slow time, burn time, burn dps, second-last hit id
 	vec4 x; // locked direction xz, counter, extra lives
 };
 struct Shape {
 	vec4 a; // position, type (0 sphere, 1 cone, 2 line)
 	vec4 b; // direction or end point, radius / range
-	vec4 c; // damage, cos(half angle), knockback, element
-	vec4 d; // hit id, crit chance, crit multiplier, projectile slot (-1: none)
+	vec4 c; // damage, cos(half angle), knockback, element flags + extra strength of the flames
+	vec4 d; // hit id, crit chance x 1000 + chance (< 1) that a critical hit counts twice, crit multiplier, projectile slot (-1: none)
 };
 struct Gas {
 	vec4 p; // position, time left (0: free)

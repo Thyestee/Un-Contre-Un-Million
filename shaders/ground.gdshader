@@ -2,6 +2,9 @@ shader_type spatial;
 // Meadow, worn paths and a cobbled square, painted in soft tones.
 #include "cel.gdshaderinc"
 uniform sampler2D contact : filter_linear_mipmap, repeat_disable, hint_default_white; // feet of the props, 240 m wide
+uniform sampler2D layout_ : filter_linear, repeat_disable, hint_default_white; // distance to roads or canals, to fields
+uniform vec2 furrow = vec2(0.0, 1.0);
+uniform float plaza = 13.0;
 uniform int place = 0; // village, cemetery, sewer, city
 
 float h2(vec2 p) { return cel_hash(vec3(p, 7.0)); }
@@ -29,9 +32,7 @@ vec3 sewer(vec2 q, float near, out float gloss) {
 	vec3 col = mix(vec3(0.075, 0.09, 0.07), tone * mix(1.0, 0.72, wet), mix(0.65, slab, 0.35 + 0.65 * near));
 	col = mix(col, vec3(0.13, 0.19, 0.07), smoothstep(0.62, 0.78, noise(q * 1.7)) * 0.6);
 	gloss = wet * 0.5;
-	vec2 t = abs(mod(q, 26.0) - 13.0); // tunnels run every 26 m, halfway between the blocks
-	float r = length(q);
-	float w = r < 24.0 ? abs(r - 15.0) : r > 80.0 ? 9.0 : min(t.x, t.y);
+	float w = texture(layout_, q / 240.0 + 0.5).r * 5.0 - 2.0 + 1.25;
 	w += (noise(q * 1.1) - 0.5) * 0.25;
 	float canal = 1.0 - smoothstep(1.25, 1.33, w);
 	float lip = (1.0 - smoothstep(1.75, 1.83, w)) - canal;
@@ -51,13 +52,29 @@ vec3 city(vec2 q, float near) {
 	float r = length(q);
 	vec3 tone = mix(vec3(0.33, 0.30, 0.28), vec3(0.39, 0.345, 0.30), noise(q * 0.15));
 	vec2 c = q * 1.15;
-	if (r < 21.0) c = vec2(atan(q.y, q.x) * 0.95493 * max(floor(r * 0.9), 1.0), r * 0.9); // rings around the fountain
+	if (r < plaza + 1.0) c = vec2(atan(q.y, q.x) * 0.95493 * max(floor(r * 0.9), 1.0), r * 0.9); // rings around the fountain
 	c += (vec2(noise(q * 0.7), noise(q * 0.7 + 31.0)) - 0.5) * 0.25;
-	float stone = paving(c, vec2(0.46, 0.455), near, r < 21.0 ? 90.0 : 0.0, tone);
-	if (r < 21.0) tone *= mix(vec3(1.0), vec3(1.16, 1.08, 0.98), step(0.5, fract(r * 0.225)));
+	float stone = paving(c, vec2(0.46, 0.455), near, r < plaza + 1.0 ? 90.0 : 0.0, tone);
+	if (r < plaza + 1.0) tone *= mix(vec3(1.0), vec3(1.16, 1.08, 0.98), step(0.5, fract(r * 0.225)));
 	tone *= 0.9 + 0.2 * noise(q * 6.0);
 	vec3 col = mix(vec3(0.15, 0.13, 0.115), tone, mix(0.65, stone, 0.35 + 0.65 * near));
 	return mix(col, col * vec3(0.72, 0.66, 0.6), smoothstep(0.55, 0.7, noise(q * 0.45)) * 0.7); // mud
+}
+
+// Grit over every kind of ground: blotches, coarse grain, then specks that fade with distance.
+vec3 gritty(vec3 c, vec2 q) {
+	float mid = 1.0 - smoothstep(18.0, 60.0, v_vd), fine = 1.0 - smoothstep(5.0, 20.0, v_vd);
+	c *= 0.84 + 0.32 * (noise(q * 0.23 + 40.0) * 0.6 + noise(q * 0.9) * 0.4);
+	float g = noise(q * 3.1) * 0.5 + noise(q * 8.3) * 0.5;
+	c *= 1.0 + (g - 0.5) * 0.52 * mid;
+	if (fine > 0.0) {
+		c *= 1.0 + (noise(q * 24.0) * 0.55 + noise(q * 57.0) * 0.45 - 0.5) * 0.62 * fine;
+		float speck = noise(q * 15.0 + 70.0);
+		c = mix(c, c * 0.52, smoothstep(0.78, 0.84, speck) * fine * 0.8);
+		c = mix(c, c * 1.4 + 0.02, smoothstep(0.2, 0.15, speck) * fine * 0.7);
+	}
+	float crack = abs(noise(q * 0.75 + 11.0) - 0.5) + (noise(q * 6.0) - 0.5) * 0.05;
+	return mix(c, c * 0.62, (1.0 - smoothstep(0.0, 0.012, crack)) * mid * 0.6);
 }
 
 void vertex() {
@@ -84,19 +101,24 @@ void fragment() {
 
 	if (place == 1) grass = mix(vec3(dot(grass, vec3(0.4, 0.5, 0.1))), grass, 0.45) * vec3(0.95, 0.92, 0.88); // withered
 
-	// Four worn paths meeting on the square.
-	float wob = (noise(q * 0.12) - 0.5) * 9.0;
-	float path = min(abs(q.x + wob), abs(q.y + wob));
+	// Worn paths from the square outwards, and tilled fields.
+	vec2 lay = texture(layout_, q / 240.0 + 0.5).rg * 5.0 - 2.0;
+	float path = lay.x;
 	float r = length(q);
 	float edge = (noise(q * 1.3) - 0.5) * 1.6 + (noise(q * 4.0) - 0.5) * 0.5;
-	float dirt = (1.0 - smoothstep(2.3, 3.1, path + edge)) * step(8.0, r);
+	float dirt = (1.0 - smoothstep(-0.35, 0.35, path + edge * 0.8)) * step(8.0, r);
+	float field = 1.0 - smoothstep(-0.25, 0.25, lay.y + edge * 0.5);
 	vec3 soil = mix(vec3(0.30, 0.215, 0.13), vec3(0.40, 0.30, 0.19), smoothstep(0.35, 0.65, noise(q * 0.8)));
 	float pebble = smoothstep(0.72, 0.8, noise(q * 5.0)) * near;
 	soil = mix(soil, vec3(0.42, 0.38, 0.33), pebble * 0.7);
 	vec3 col = mix(grass, soil, dirt);
+	if (field > 0.0) {
+		float row = 0.5 + 0.5 * sin(dot(q, vec2(furrow.y, -furrow.x)) * 5.2 + (noise(q * 1.5) - 0.5) * 1.6);
+		col = mix(col, mix(vec3(0.17, 0.11, 0.075), vec3(0.33, 0.225, 0.14), row) * (0.85 + 0.3 * noise(q * 4.0)), field);
+	}
 
 	// Rounded cobbles: each cell is a stone with its own size and shade, joined by dark earth.
-	float square = 1.0 - smoothstep(12.7, 13.2, r + edge * 1.3 + (place == 1 ? 3.0 : 0.0));
+	float square = 1.0 - smoothstep(plaza - 0.3, plaza + 0.2, r + edge * 1.3);
 	if (square > 0.0) {
 		vec2 c = q * 0.95 + (vec2(noise(q * 0.7), noise(q * 0.7 + 31.0)) - 0.5) * 0.35;
 		c.x += mod(floor(c.y), 2.0) * 0.5;
@@ -119,4 +141,5 @@ void fragment() {
 	col *= mix(vec3(0.42, 0.34, 0.55), vec3(1.0), feet);
 	ALBEDO = col;
 	}
+	if (ROUGHNESS > 0.5) ALBEDO = gritty(ALBEDO, q);
 }

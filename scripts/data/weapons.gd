@@ -13,8 +13,15 @@ const QUALITIES := [
 ## Short-range weapons take this share of incoming damage, and heal this much per 10 kills.
 const GUARD := 0.65
 const GUARD_LEECH := 6.0
+const GROWTH := 1.085 # damage per item level
 
-# shape: arc, slam, line, shot (projectile), spray, bolt. place: range and radius of a technique aimed at the ground.
+## Elements are flags, so that a blow can carry several.
+const FIRE := 1
+const COLD := 2
+const STUN := 4
+const SPARK := 8 # lightning
+
+# shape: arc, slam, line, shot (projectile), spray, beam (`ticks` hits share the damage of one blow). place: range and radius of a technique aimed at the ground.
 const TYPES := {
 	epee = {name = "Épée", dmg = 24.0, rate = 1.9, shape = "arc", reach = 5.2, angle = 65.0, knock = 3.0, anim = "slash", element = 0, guard = true,
 		special = "Tourbillon", cd = 6.0, desc = "Large coup de taille"},
@@ -28,17 +35,18 @@ const TYPES := {
 		special = "Pluie de flèches", cd = 8.0, place = [45.0, 7.0], desc = "Flèches puissantes, une cible par flèche"},
 	arbalete = {name = "Arbalète", dmg = 36.0, rate = 1.2, shape = "shot", reach = 45.0, radius = 0.3, speed = 50.0, shots = 3, knock = 3.0, anim = "shoot", element = 0,
 		special = "Carreau explosif", cd = 7.0, desc = "Trois carreaux en éventail, une cible chacun"},
-	feu = {name = "Bâton de feu", dmg = 28.0, rate = 1.2, shape = "shot", reach = 50.0, radius = 0.4, speed = 30.0, blast = 3.2, knock = 4.0, anim = "cast", element = 1,
+	feu = {name = "Bâton de feu", dmg = 28.0, rate = 1.2, shape = "shot", reach = 50.0, radius = 0.4, speed = 30.0, blast = 3.2, knock = 4.0, anim = "cast", element = FIRE,
 		special = "Météore", cd = 10.0, place = [50.0, 7.5], desc = "Boules de feu explosives qui embrasent"},
-	givre = {name = "Bâton de givre", dmg = 8.0, rate = 5.0, shape = "spray", reach = 9.0, angle = 24.0, knock = 0.5, anim = "cast", element = 2, guard = true,
+	givre = {name = "Bâton de givre", dmg = 8.0, rate = 5.0, shape = "spray", reach = 9.0, angle = 24.0, knock = 0.5, anim = "cast", element = COLD, guard = true,
 		special = "Nova de glace", cd = 8.0, desc = "Souffle continu qui ralentit"},
-	foudre = {name = "Sceptre de foudre", dmg = 25.0, rate = 1.7, shape = "bolt", reach = 26.0, radius = 0.8, knock = 1.0, anim = "cast", element = 3,
-		special = "Tempête", cd = 10.0, place = [32.0, 10.0], desc = "Éclair instantané qui rebondit"},
+	foudre = {name = "Sceptre de foudre", dmg = 25.0, rate = 1.7, shape = "beam", ticks = 5, reach = 26.0, radius = 0.8, knock = 1.0, anim = "cast", element = SPARK,
+		special = "Tempête", cd = 10.0, place = [32.0, 10.0], desc = "Rayon continu qui traverse et saute d'ennemi en ennemi"},
 }
 
 # Keys are those of Stats. lo/hi: roll range at item level 1. grow: extra per item level.
 const AFFIXES := {
 	dmg = {lo = 10, hi = 25, grow = 0.5},
+	flat = {lo = 3, hi = 7, grow = 0.12},
 	speed = {lo = 6, hi = 15, grow = 0.15},
 	crit = {lo = 4, hi = 10, grow = 0.1},
 	critd = {lo = 15, hi = 40, grow = 0.8},
@@ -132,16 +140,30 @@ static func starter(level := 0, rng: RandomNumberGenerator = null) -> Dictionary
 
 ## Damage of one hit, before the player's bonuses.
 static func base_damage(w: Dictionary) -> float:
-	return TYPES[w.type].dmg * w.roll * pow(1.085, w.ilvl - 1)
+	return TYPES[w.type].dmg * w.roll * pow(GROWTH, w.ilvl - 1)
 
 
-static func affix_text(a: Dictionary) -> String:
-	return Stats.text(a.id, a.val)
+static func affix_text(w: Dictionary, a: Dictionary) -> String:
+	return "+%s dégâts fixes" % G.num(flat_value(w, a.val)) if a.id == "flat" else Stats.text(a.id, a.val)
+
+
+## How much of the flat damage each blow of this type carries: more for heavy blows, but less than
+## in proportion. Quick weapons gain more from flat damage, slow ones from percentages.
+static func flat_share(type: String) -> float:
+	return pow(TYPES[type].dmg / 30.0, 0.7)
+
+
+## Flat damage of an affix, at the level of its weapon rather than that of the wave.
+static func flat_value(w: Dictionary, val: float) -> float:
+	return val * pow(GROWTH, w.ilvl - 1)
 
 
 ## Rough score used to sort the arsenal and decide what to throw away.
 static func score(w: Dictionary) -> float:
 	var s: float = base_damage(w) * TYPES[w.type].rate * TYPES[w.type].get("shots", 1)
 	for a in w.affixes:
+		if a.id == "flat":
+			s *= 1.0 + flat_value(w, a.val) * flat_share(w.type) / base_damage(w)
+			continue
 		s *= 1.0 + (a.val / 100.0) * (1.0 if a.id in ["dmg", "speed", "area", "echo"] else 0.5)
 	return s * (1.3 if w.power != "" else 1.0)

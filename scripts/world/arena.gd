@@ -1,7 +1,9 @@
 class_name Arena
 extends Node3D
 ## A place to fight in. The base holds the ground, the collisions shared by the player and the horde,
-## and props common to several places; each script in places/ lays out one of them.
+## and props common to several places; each script in places/ lays out one of them, differently for
+## every seed. Roads and fields are drawn first, on a map read by the ground shader; everything else
+## then looks for room beside them.
 
 enum {VILLAGE, CEMETERY, SEWER, CITY}
 const PLACES := [
@@ -18,10 +20,14 @@ const WOOD_D := Color("4d3429")
 const PLASTER := Color("d9cba8")
 const ROOFS := [Color("a84a38"), Color("4c6b80"), Color("a5713a"), Color("6b5273")]
 const CELL := 8.0
+const MAP := 512 # size of the map of roads and fields
+const SPAN := 240.0 # metres it covers
 
 static var hills := Vector2(1, 26) # height of the rolling ground, height of the rim
 
 var place := VILLAGE
+var layout := 0 # seed
+var plaza := 13.0 # radius of the paved centre
 var radius := 112.0
 ## Rounded boxes, two vectors each: x, z, rounding, height; half sizes, cosine and sine of the yaw.
 ## A circle is a box without size.
@@ -34,11 +40,17 @@ var _ground_mat := ShaderMaterial.new()
 var _rng := RandomNumberGenerator.new()
 var _copies := {} # model name -> transforms
 var _stamps := {} # mesh -> transforms
+var _models := {} # name of a prop -> its versions
+var _roads: Array[PackedVector2Array] = []
+var _map := PackedByteArray() # two bytes per point: distance to a road (or canal), to a field
+var _sides: Array[Vector4] = [] # walls that clutter may lean on: middle, way out (length 1)
+var _side_len := PackedFloat32Array()
 
 
-static func create(which: int) -> Arena:
+static func create(which: int, seed_ := 0) -> Arena:
 	var a: Arena = load("res://scripts/world/places/%s.gd" % PLACES[which].script).new()
 	a.place = which
+	a.layout = seed_
 	a.radius = PLACES[which].radius
 	hills = PLACES[which].hills
 	RenderingServer.global_shader_parameter_set("hills", hills)
@@ -52,7 +64,9 @@ static func ground(x: float, z: float) -> float:
 
 
 func _ready() -> void:
-	_rng.seed = 1431 + place
+	_rng.seed = hash([place, layout])
+	_map.resize(MAP * MAP * 2)
+	_map.fill(255)
 	_cel = ShaderMaterial.new()
 	_cel.shader = preload("res://shaders/cel.gdshader")
 	_terrain()
@@ -64,16 +78,177 @@ func _ready() -> void:
 	for mesh in _stamps:
 		_multi(mesh, _stamps[mesh], _cel, true)
 	_ground_mat.set_shader_parameter("contact", _contact())
+	_ground_mat.set_shader_parameter("layout_", ImageTexture.create_from_image(Image.create_from_data(MAP, MAP, false, Image.FORMAT_RG8, _map)))
 	_ground_mat.set_shader_parameter("place", place)
-	for i in obstacles.size() / 2:
-		var o := obstacles[i * 2]
-		var r := Vector2(obstacles[i * 2 + 1].x, obstacles[i * 2 + 1].y).length() + o.z + 0.6
-		for cx in range(floori((o.x - r) / CELL), floori((o.x + r) / CELL) + 1):
-			for cz in range(floori((o.y - r) / CELL), floori((o.y + r) / CELL) + 1):
-				var c := Vector2i(cx, cz)
-				if not _near.has(c):
-					_near[c] = PackedInt32Array()
-				_near[c].append(i)
+	_ground_mat.set_shader_parameter("plaza", plaza)
+
+
+## Files the last obstacle under the cells of the map it touches.
+func _register() -> void:
+	@warning_ignore("integer_division")
+	var i := obstacles.size() / 2 - 1
+	var o := obstacles[i * 2]
+	var r := Vector2(obstacles[i * 2 + 1].x, obstacles[i * 2 + 1].y).length() + o.z + 0.6
+	for cx in range(floori((o.x - r) / CELL), floori((o.x + r) / CELL) + 1):
+		for cz in range(floori((o.y - r) / CELL), floori((o.y + r) / CELL) + 1):
+			_near.get_or_add(Vector2i(cx, cz), PackedInt32Array())
+			_near[Vector2i(cx, cz)].append(i)
+
+
+# --- Layout ----------------------------------------------------------------------------
+
+## Roads from the centre outwards, each wandering its own way; neighbours are sometimes joined.
+func _spokes(count: int, from: float, width: float, joined: float) -> void:
+	var start := _rng.randf() * TAU
+	for i in count:
+		var a := start + TAU * (i + _rng.randf_range(-0.2, 0.2)) / count
+		var r := from
+		var pts := PackedVector2Array([Vector2.from_angle(a) * r])
+		while r < radius + 10.0:
+			r += _rng.randf_range(13, 21)
+			a += _rng.randf_range(-6.0, 6.0) / r
+			pts.append(Vector2.from_angle(a) * r)
+		_roads.append(pts)
+	for i in count:
+		if _rng.randf() < joined:
+			var k := 2 + _rng.randi() % 2
+			var p := _roads[i][k]
+			var q := _roads[(i + 1) % count][k]
+			var mid := (p + q) * 0.5
+			_roads.append(PackedVector2Array([p, mid.normalized() * (p.length() + q.length()) * 0.5 + Vector2(_rng.randf_range(-4, 4), _rng.randf_range(-4, 4)), q]))
+	for road in _roads:
+		for k in road.size() - 1:
+			_draw_line(road[k], road[k + 1], width)
+
+
+## Writes the distance to a segment, from 2 m inside its edge to 3 m outside.
+func _draw_line(a: Vector2, b: Vector2, half: float) -> void:
+	const M := MAP / SPAN
+	var pad := Vector2.ONE * (half + 3.0)
+	var lo := ((a.min(b) - pad) * M + Vector2.ONE * MAP * 0.5).max(Vector2.ZERO)
+	var hi := ((a.max(b) + pad) * M + Vector2.ONE * MAP * 0.5).min(Vector2.ONE * (MAP - 1))
+	var ab := b - a
+	var len2 := maxf(ab.length_squared(), 1e-6)
+	for j in range(int(lo.y), int(hi.y) + 1):
+		for i in range(int(lo.x), int(hi.x) + 1):
+			var p := Vector2(i + 0.5, j + 0.5) / M - Vector2.ONE * SPAN * 0.5
+			var d := p.distance_to(a + ab * clampf((p - a).dot(ab) / len2, 0.0, 1.0)) - half
+			if d < 3.0:
+				var k := (j * MAP + i) * 2
+				_map[k] = mini(_map[k], maxi(int((d + 2.0) * 51.0), 0))
+
+
+## A tilled field, turned by yaw.
+func _draw_field(c: Vector2, half: Vector2, yaw: float) -> void:
+	const M := MAP / SPAN
+	var r := half.length() + 3.0
+	var mid := c * M + Vector2.ONE * MAP * 0.5
+	for j in range(maxi(int(mid.y - r * M), 0), mini(int(mid.y + r * M), MAP - 1) + 1):
+		for i in range(maxi(int(mid.x - r * M), 0), mini(int(mid.x + r * M), MAP - 1) + 1):
+			var p := Vector2(i + 0.5, j + 0.5) / M - Vector2.ONE * SPAN * 0.5 - c
+			var q := p.rotated(yaw).abs() - half
+			var d := q.max(Vector2.ZERO).length() + minf(maxf(q.x, q.y), 0.0)
+			if d < 3.0:
+				var k := (j * MAP + i) * 2 + 1
+				_map[k] = mini(_map[k], maxi(int((d + 2.0) * 51.0), 0))
+
+
+## Metres to the edge of the nearest road (0) or field (1), 3 at most.
+func _off(p: Vector2, what := 0) -> float:
+	const M := MAP / SPAN
+	var i := clampi(int(p.x * M + MAP * 0.5), 0, MAP - 1)
+	var j := clampi(int(p.y * M + MAP * 0.5), 0, MAP - 1)
+	return _map[(j * MAP + i) * 2 + what] / 51.0 - 2.0
+
+
+## Nothing solid within `r` of this point yet.
+func _free(p: Vector2, r: float) -> bool:
+	for cx in range(floori((p.x - r) / CELL), floori((p.x + r) / CELL) + 1):
+		for cz in range(floori((p.y - r) / CELL), floori((p.y + r) / CELL) + 1):
+			for i in _near.get(Vector2i(cx, cz), []):
+				if _distance(i, p.x, p.y).z < r:
+					return false
+	return true
+
+
+## Is there room for a box of these half sizes, away from everything by `gap` and off the roads?
+func _room(c: Vector2, half: Vector2, yaw: float, gap: float, off_road := 0.5) -> bool:
+	if c.length() + half.length() * 0.7 > radius - 2.0 or c.length() - half.length() < plaza:
+		return false
+	for u in [0.0, -1.0, 1.0, -0.5, 0.5]:
+		for v in [0.0, -1.0, 1.0, -0.5, 0.5]:
+			var p := c + Vector2(u * half.x, v * half.y).rotated(-yaw)
+			if _off(p) < off_road or _off(p, 1) < off_road or not _free(p, gap):
+				return false
+	return true
+
+
+## Calls `what(point, way to the road)` every `step` metres along both sides of the roads.
+func _along(step: float, away: float, what: Callable) -> void:
+	for road in _roads:
+		var left := _rng.randf() * step
+		var side := 1.0 if _rng.randf() < 0.5 else -1.0
+		for k in road.size() - 1:
+			var d := road[k + 1] - road[k]
+			var l := d.length()
+			d /= l
+			while left < l:
+				side = -side
+				var n := d.orthogonal() * side
+				what.call(road[k] + d * left + n * away, -n)
+				left += step * _rng.randf_range(0.7, 1.2)
+			left -= l
+
+
+func _anywhere(from: float, to: float) -> Vector2:
+	return Vector2.from_angle(_rng.randf() * TAU) * sqrt(lerpf(from * from, to * to, _rng.randf()))
+
+
+## One prop out of Props.LIST. Props without radius are walked through.
+func _prop(id: String, x: float, z: float, yaw := INF, s := 1.0) -> void:
+	if not _models.has(id):
+		_models[id] = []
+		for i in 2:
+			_models[id].append(_model(func(): Props.build(id, _kit, _rng)))
+	_stamp(_models[id][_rng.randi() % 2], x, z, _rng.randf() * TAU if yaw == INF else yaw, 0.04, s)
+	var info: Array = Props.LIST[id]
+	if info[0] > 0.0:
+		_block(x, z, info[0] * s, info[1] * s)
+
+
+## `n` props thrown over the place; those that block the way keep enough room around them.
+func _sprinkle(ids: Array, n: int, from := -1.0, off_road := 0.3) -> void:
+	for i in n:
+		var id: String = ids[_rng.randi() % ids.size()]
+		var p := _anywhere(plaza + 1.0 if from < 0.0 else from, radius - 3.0)
+		var r: float = Props.LIST[id][0]
+		if _off(p) > off_road + r and _off(p, 1) > 0.5 and _free(p, r + 1.9 if r > 0.0 else 0.25):
+			_prop(id, p.x, p.y, INF, _rng.randf_range(0.85, 1.2))
+
+
+## Props pushed against the walls, where they close no passage.
+func _lean(ids: Array, chance: float) -> void:
+	for i in _sides.size():
+		var at := Vector2(_sides[i].x, _sides[i].y)
+		var n := Vector2(_sides[i].z, _sides[i].w)
+		var u := -_side_len[i] + 0.6
+		while u < _side_len[i] - 0.6:
+			var id: String = ids[_rng.randi() % ids.size()]
+			var r: float = maxf(Props.LIST[id][0], 0.3)
+			var p := at + n.orthogonal() * u + n * (r + 0.08)
+			if _rng.randf() < chance and p.length() < radius - 3.0 and p.length() > plaza and _free(p + n * (r + 1.7), 1.5) and _free(p, r * 0.9):
+				_prop(id, p.x, p.y, atan2(n.x, n.y))
+			u += r * 2.0 + _rng.randf_range(0.2, 1.6)
+
+
+## Declares the four sides of a wall for _lean.
+func _leanable(x: float, z: float, hx: float, hz: float, yaw: float, front := true) -> void:
+	for s in [[0, 1, hz, hx], [0, -1, hz, hx], [1, 0, hx, hz], [-1, 0, hx, hz]]:
+		if s[1] == 1 and not front:
+			continue
+		var n := Vector2(s[0], s[1]).rotated(-yaw)
+		_sides.append(Vector4(x + n.x * s[2], z + n.y * s[2], n.x, n.y))
+		_side_len.append(s[3])
 
 
 ## Fills the place: props into _kit, copies of models, stamps, lamps and obstacles.
@@ -120,7 +295,6 @@ func _terrain() -> void:
 ## Soft shadow at the foot of everything that stands on the ground, as a map of the whole field.
 func _contact() -> ImageTexture:
 	const N := 1024
-	const SPAN := 240.0
 	var data := PackedByteArray()
 	data.resize(N * N)
 	data.fill(255)
@@ -145,18 +319,21 @@ func _at(x: float, z: float, yaw := 0.0, sink := 0.0) -> void:
 
 func _block(x: float, z: float, r: float, h: float) -> void:
 	obstacles.append_array([Vector4(x, z, r, h), Vector4(0, 0, 1, 0)])
+	_register()
 
 
-## A box of half sizes hx and hz, turned by yaw.
+## A box of half sizes hx and hz, turned by yaw. No thinner than 0.33: the enemies' map
+## has a step of one metre, and would let them try to walk through.
 func _wall(x: float, z: float, hx: float, hz: float, yaw: float, h: float, round_ := 0.15) -> void:
 	obstacles.append_array([Vector4(x, z, round_, h), Vector4(hx - round_, hz - round_, cos(yaw), sin(yaw))])
+	_register()
 
 
 ## One more copy of a mesh made for this place.
-func _stamp(mesh: Mesh, x: float, z: float, yaw := 0.0, sink := 0.0, s := 1.0) -> void:
+func _stamp(mesh: Mesh, x: float, z: float, yaw := 0.0, sink := 0.0, s = 1.0) -> void:
 	if not _stamps.has(mesh):
 		_stamps[mesh] = [] as Array[Transform3D]
-	_stamps[mesh].append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * s), Vector3(x, ground(x, z) - sink, z)))
+	_stamps[mesh].append(Transform3D(Basis(Vector3.UP, yaw)* Basis.from_scale(s if s is Vector3 else Vector3.ONE * s), Vector3(x, ground(x, z) - sink, z)))
 
 
 ## A warm light without shadow.
@@ -202,31 +379,66 @@ func _roof(c: Vector3, length: float, width: float, height: float, color: Color)
 	_kit.tube(c + Vector3(-length / 2 - 0.2, height + 0.14, 0), c + Vector3(length / 2 + 0.2, height + 0.14, 0), 0.17, 0.17, color.darkened(0.2), 12)
 
 
-func _house(x: float, z: float, yaw: float, roof: Color, big: bool) -> void:
-	_at(x, z, yaw, 0.6)
-	var w := 7.0 if big else 6.0
-	var d := 5.0
+## A house, built once per version and stamped along the roads. Its door faces +Z.
+func _house(kind: int) -> Dictionary:
+	var w := _rng.randf_range(5.4, 7.6)
+	var d := _rng.randf_range(4.6, 5.6)
+	var big := kind % 3 == 0
 	var h := 5.4 if big else 3.6
-	_kit.box(Vector3(0, 0.6, 0), Vector3(w + 0.3, 1.2, d + 0.3), STONE_D)
-	_kit.box(Vector3(0, 0.6 + h / 2, 0), Vector3(w, h, d), PLASTER)
-	if big:
-		_kit.box(Vector3(0, 3.6, 0), Vector3(w + 0.5, 0.3, d + 0.5), WOOD_D)
-	for s in [-1.0, 1.0]:
-		for e in [-1.0, 1.0]:
-			_kit.box(Vector3(w / 2 * s, 0.6 + h / 2, d / 2 * e), Vector3(0.32, h, 0.32), WOOD_D)
-		_kit.box(Vector3(0, 0.6 + h, d / 2 * s), Vector3(w + 0.3, 0.28, 0.24), WOOD_D)
-		_kit.box(Vector3(0, 2.6, d / 2 * s), Vector3(w, 0.2, 0.16), WOOD_D)
-		for e in [-1.0, 1.0]: # cross braces
-			_kit.box(Vector3(w * 0.33 * e, 1.9, d / 2 * s), Vector3(0.18, 1.9, 0.14), WOOD_D, Basis(Vector3.BACK, 0.6 * e))
-			_kit.glow = true
-			_kit.box(Vector3(w * 0.27 * e, h - 0.1 if big else 3.35, d / 2 * s), Vector3(0.8, 0.8, 0.12), Color("ffc766"))
-			_kit.glow = false
-			_kit.box(Vector3(w * 0.27 * e, h - 0.1 if big else 3.35, d / 2 * s), Vector3(0.08, 0.85, 0.2), WOOD_D)
-	_kit.box(Vector3(0, 1.7, d / 2 + 0.05), Vector3(1.3, 2.3, 0.18), WOOD)
-	_kit.ball(Vector3(0.4, 1.7, d / 2 + 0.17), Vector3.ONE * 0.08, Palette.GOLD, 12, 8)
-	_roof(Vector3(0, 0.6 + h, 0), w + 1.2, d + 1.6, 3.2, roof)
-	_kit.box(Vector3(w * 0.3, h + 2.6, -0.9), Vector3(0.8, 2.6, 0.8), STONE)
-	_wall(x, z, w / 2 + 0.3, d / 2 + 0.3, yaw, h)
+	var wall := PLASTER.lerp([Palette.RED, Palette.GOLD, Palette.STEEL, Palette.MOSS, Palette.BONE][_rng.randi() % 5], _rng.randf_range(0.0, 0.25))
+	var beam := WOOD_D.lerp(WOOD, _rng.randf() * 0.5)
+	var wing := kind % 4 == 1
+	var mesh := _model(func():
+		_kit.matter = MeshKit.MASONRY
+		_kit.box(Vector3(0, 0.6, 0), Vector3(w + 0.3, 1.2, d + 0.3), STONE_D)
+		if kind % 5 == 2:
+			_kit.box(Vector3(0, 1.7, 0), Vector3(w + 0.1, 2.0, d + 0.1), STONE)
+		_kit.matter = 1.0
+		_kit.box(Vector3(0, 0.6 + h / 2, 0), Vector3(w, h, d), wall)
+		if big:
+			_kit.box(Vector3(0, 3.6, 0), Vector3(w + 0.5, 0.3, d + 0.5), beam)
+		for s in [-1.0, 1.0]:
+			for e in [-1.0, 1.0]:
+				_kit.box(Vector3(w / 2 * s, 0.6 + h / 2, d / 2 * e), Vector3(0.32, h, 0.32), beam)
+			_kit.box(Vector3(0, 0.6 + h, d / 2 * s), Vector3(w + 0.3, 0.28, 0.24), beam)
+			_kit.box(Vector3(0, 2.6, d / 2 * s), Vector3(w, 0.2, 0.16), beam)
+			_kit.box(Vector3(w / 2 * s, 2.6, 0), Vector3(0.16, 0.2, d), beam)
+			for e in [-1.0, 1.0]: # cross braces and windows
+				_kit.box(Vector3(w * 0.33 * e, 1.9, d / 2 * s), Vector3(0.18, 1.9, 0.14), beam, Basis(Vector3.BACK, 0.6 * e))
+				var y := h - 0.1 if big else 3.35
+				_kit.glow = _rng.randf() < 0.75
+				_kit.box(Vector3(w * 0.27 * e, y, d / 2 * s), Vector3(0.8, 0.8, 0.12), Color("ffc766") if _kit.glow else Color("3a4356"))
+				_kit.glow = false
+				_kit.box(Vector3(w * 0.27 * e, y, d / 2 * s), Vector3(0.08, 0.85, 0.2), beam)
+				for k in [-1.0, 1.0]:
+					_kit.box(Vector3(w * 0.27 * e + 0.6 * k, y, (d / 2 + 0.06) * s), Vector3(0.34, 0.9, 0.08), ROOFS[(kind + 1) % 4].darkened(0.1))
+				_kit.box(Vector3(w * 0.27 * e, y - 0.55, (d / 2 + 0.16) * s), Vector3(0.95, 0.24, 0.32), WOOD) # flower box
+				for k in 4:
+					_kit.ball(Vector3(w * 0.27 * e - 0.33 + k * 0.22, y - 0.36, (d / 2 + 0.2) * s), Vector3.ONE * 0.12, [Palette.MOSS, Palette.RED.lerp(Palette.BONE, 0.3), Palette.MOSS, Palette.GOLD][k], 7, 5)
+		_kit.box(Vector3(0, 1.7, d / 2 + 0.05), Vector3(1.3, 2.3, 0.18), WOOD.darkened(_rng.randf() * 0.3))
+		for s in [-1.0, 1.0]:
+			_kit.box(Vector3(0.74 * s, 1.75, d / 2 + 0.08), Vector3(0.18, 2.5, 0.24), beam)
+		_kit.box(Vector3(0, 0.62, d / 2 + 0.5), Vector3(1.8, 0.24, 0.9), STONE)
+		_kit.ball(Vector3(0.4, 1.7, d / 2 + 0.17), Vector3.ONE * 0.08, Palette.GOLD, 12, 8)
+		_roof(Vector3(0, 0.6 + h, 0), w + 1.2, d + 1.6, _rng.randf_range(2.7, 3.7), ROOFS[kind % 4])
+		_kit.matter = MeshKit.MASONRY
+		_kit.box(Vector3(w * 0.3, h + 2.6, -0.9), Vector3(0.8, 2.6, 0.8), STONE)
+		_kit.matter = 1.0
+		_kit.box(Vector3(w * 0.3, h + 3.95, -0.9), Vector3(1.0, 0.2, 1.0), STONE_D)
+		if wing: # a lean-to on the side
+			_kit.box(Vector3(w / 2 + 1.1, 1.6, -0.4), Vector3(2.2, 2.4, d * 0.7), WOOD)
+			for i in 6:
+				_kit.box(Vector3(w / 2 + 1.25, 3.0, -0.4 - d * 0.35 + (i + 0.5) * d * 0.7 / 6.0), Vector3(2.7, 0.14, d * 0.7 / 6.0 * 0.94), ROOFS[(kind + 2) % 4].darkened(0.1 * (i % 2)), Basis(Vector3.BACK, -0.3)))
+	return {mesh = mesh, w = w, d = d, h = h, wing = wing}
+
+
+func _put_house(house: Dictionary, p: Vector2, yaw: float) -> void:
+	_stamp(house.mesh, p.x, p.y, yaw, 0.6)
+	_wall(p.x, p.y, house.w / 2 + 0.3, house.d / 2 + 0.3, yaw, house.h)
+	_leanable(p.x, p.y, house.w / 2 + 0.3, house.d / 2 + 0.3, yaw, false)
+	if house.wing:
+		var q := p + Vector2(house.w / 2 + 1.1, -0.4).rotated(-yaw)
+		_wall(q.x, q.y, 1.2, house.d * 0.35, yaw, 3.0)
 
 
 func _tower(x: float, z: float, r: float, h: float, roof: bool) -> void:
@@ -292,6 +504,21 @@ func _banner(x: float, z: float, a: float, color: Color) -> void:
 
 
 
+## Rails around a rectangle, open on two sides.
+func _fence_in(c: Vector2, half: Vector2, yaw: float) -> void:
+	for s in [[0, 1, half.y, half.x], [0, -1, half.y, half.x], [1, 0, half.x, half.y], [-1, 0, half.x, half.y]]:
+		var n := Vector2(s[0], s[1])
+		var count := int(s[3] * 2.0 / 2.6)
+		var hole := _rng.randi() % count if s[0] != 1 else -9
+		for i in count:
+			if absi(i - hole) < 1 + int(count > 5):
+				continue
+			var p: Vector2 = c + (n * s[2] + n.orthogonal() * ((i + 0.5) * 2.0 / count - 1.0) * s[3]).rotated(-yaw)
+			if _off(p) > 0.4 and _free(p, 1.0):
+				_prop("rail", p.x, p.y, yaw + atan2(n.x, n.y))
+				_wall(p.x, p.y, 1.32, 0.33, yaw + atan2(n.x, n.y), 1.0, 0.05)
+
+
 ## Builds a mesh apart, to be stamped many times.
 func _model(build: Callable) -> Mesh:
 	var keep := _kit
@@ -304,7 +531,7 @@ func _model(build: Callable) -> Mesh:
 
 ## A forest on the hills, open around `gap`.
 func _pines(gap := Vector2.INF) -> void:
-	for i in 420:
+	for i in 460:
 		var a := _rng.randf() * TAU
 		var r := _rng.randf_range(121, 195)
 		var p := Vector2(cos(a) * r, sin(a) * r)
@@ -373,7 +600,8 @@ func _spots(n: int, size: float) -> Array[Transform3D]:
 		var a := _rng.randf() * TAU
 		var r := sqrt(_rng.randf()) * 112.0
 		var p := Vector3(cos(a) * r, 0, sin(a) * r)
-		if r < 15.0 or minf(absf(p.x), absf(p.z)) < 5.0 + _rng.randf() * 3.0:
+		var q := Vector2(p.x, p.z)
+		if r < plaza + 1.0 or _off(q) < 0.4 + _rng.randf() or _off(q, 1) < 0.3:
 			continue
 		p.y = ground(p.x, p.z)
 		list.append(Transform3D(Basis(Vector3.UP, a * 5.0).scaled(Vector3.ONE * _rng.randf_range(0.7, 1.3) * size), p))

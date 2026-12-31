@@ -122,6 +122,8 @@ func options(back: Callable) -> void:
 	_line("OPTIONS", 64)
 	_slider("Sensibilité de la souris", "sens", 0.2, 3.0, 0.05)
 	_slider("Champ de vision", "fov", 80, 125, 1)
+	_slider("Balancement de la tête", "sway", 0, 1, 0.1)
+	_slider("Flou de mouvement", "blur", 0, 1, 0.1)
 	_slider("Volume général", "volume", 0, 1, 0.05)
 	_slider("Musique", "music", 0, 1, 0.05)
 	var row := UiKit.hbox()

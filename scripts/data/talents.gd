@@ -48,7 +48,7 @@ const TREES := {
 		{name = "Gel profond", icon = "🧊", nodes = [["Morsure", 5, {dmg = 5}], ["Éclats", 5, {crit = 3}], ["Fêlure", 5, {critd = 14}], ["Coup sec", 5, {exec = 1.2}], ["Brisure", 1, {exec = 10}]]},
 	],
 	foudre = [
-		{name = "Conducteur", icon = "🔗", nodes = [["Haute tension", 5, {dmg = 5}], ["Arc long", 5, {reach = 5}], ["Rebond", 5, {chain = 0.4, dmg = 2}], ["Champ large", 5, {area = 4}], ["Chaîne d'orage", 1, {chain = 4}]]},
+		{name = "Conducteur", icon = "🔗", nodes = [["Haute tension", 5, {dmg = 5}], ["Rayon long", 5, {reach = 5}], ["Rebond", 5, {chain = 0.4, dmg = 2}], ["Champ large", 5, {area = 4}], ["Chaîne d'orage", 1, {chain = 4}]]},
 		{name = "Tempestaire", icon = "🌩", nodes = [["Nuées", 5, {cdr = 5}], ["Grondement", 5, {special = 14}], ["Œil du cyclone", 5, {move = 3}], ["Pluie battante", 5, {area = 4}], ["Tempête noire", 1, {tempest = 1}]]},
 		{name = "Surcharge", icon = "⚡", nodes = [["Impulsion", 5, {speed = 4}], ["Étincelles", 5, {shock = 4}], ["Court-circuit", 5, {crit = 3}], ["Claquement", 5, {critd = 14}], ["Coup de foudre", 1, {perfect = 1}]]},
 	],

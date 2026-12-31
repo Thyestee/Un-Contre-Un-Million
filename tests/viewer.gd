@@ -1,6 +1,6 @@
 extends SceneTree
 ## Turntable for the baked models, one picture per call:
-##   godot --path . -s tests/viewer.gd -- out.png [ids] [state.progress] [yaw] [far|near] [status bits: 1 burning, 2 frozen, 4 blessed]
+##   godot --path . -s tests/viewer.gd -- out.png [ids] [state.progress] [yaw] [far|near] [status bits: 1 burning, 2 frozen, 4 blessed, 8 x wounds, 64 electrified]
 ## `ids` can also be weapon types.
 
 func _init() -> void:
@@ -40,6 +40,8 @@ func _init() -> void:
 		mat.shader = load("res://shaders/enemy.gdshader")
 		mat.set_shader_parameter("pose", d.pose)
 		mat.set_shader_parameter("model_height", d.height)
+		mat.set_shader_parameter("blood", Palette.BLOOD[d.race])
+		mat.set_shader_parameter("bony", d.race == 3)
 		mat.set_shader_parameter("joints", near.get_meta("joints"))
 		var n := MultiMeshInstance3D.new()
 		n.multimesh = mm

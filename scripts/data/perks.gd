@@ -7,7 +7,7 @@ const THEMES := {
 	givre = {name = "Givre", icon = "❄", color = Color("7fd6ff"), three = {frost = 10, vsfrost = 15}, six = {winter = 1, armor = 15}},
 	foudre = {name = "Foudre", icon = "⚡", color = Color("ffe066"), three = {shock = 10}, six = {storm = 1, chain = 1}},
 	sang = {name = "Sang", icon = "🩸", color = Color("e2455a"), three = {leech = 4}, six = {rage = 40, frenzy = 15}},
-	acier = {name = "Acier", icon = "🛡", color = Color("b4c2d6"), three = {armor = 20, life = 15}, six = {orbit = 1, rampart = 15}},
+	acier = {name = "Acier", icon = "🛡", color = Color("b4c2d6"), three = {armor = 20, flat = 4}, six = {orbit = 1, rampart = 15}},
 	chasse = {name = "Chasse", icon = "🎯", color = Color("9acd5a"), three = {crit = 8}, six = {exec = 8, critd = 40}},
 	vent = {name = "Vent", icon = "💨", color = Color("a8e6cf"), three = {move = 8, speed = 8}, six = {dash = 1, echo = 12}},
 	fortune = {name = "Fortune", icon = "💰", color = Color("f7c63b"), three = {gold = 20}, six = {greed = 6, goldwave = 15}},
@@ -22,14 +22,14 @@ const LIST := {
 	trainee = {name = "Traînée de braise", theme = "feu", q = 2, icon = "👟", max = 4, stats = {emberstep = 80}},
 	comete = {name = "Pluie d'étoiles", theme = "feu", q = 3, icon = "☄", max = 4, stats = {meteor = 1}},
 
-	givre = {name = "Souffle froid", theme = "givre", q = 1, icon = "❄", max = 5, stats = {frost = 15, dmg = 6}},
+	givre = {name = "Souffle froid", theme = "givre", q = 1, icon = "❄", max = 5, stats = {frost = 15, flat = 2}},
 	briseglace = {name = "Brise-glace", theme = "givre", q = 1, icon = "⛏", max = 6, stats = {vsfrost = 25}},
 	carapace = {name = "Carapace de gel", theme = "givre", q = 2, icon = "🧊", max = 4, stats = {chill = 1, armor = 10}},
 	hiver = {name = "Hiver ambulant", theme = "givre", q = 3, icon = "🌨", max = 4, stats = {winter = 1}},
 
 	etincelle = {name = "Doigts d'orage", theme = "foudre", q = 2, icon = "⚡", max = 8, stats = {shock = 12}},
 	dynamo = {name = "Dynamo", theme = "foudre", q = 1, icon = "🔋", max = 4, stats = {spark = 1}},
-	survolt = {name = "Survoltage", theme = "foudre", q = 1, icon = "🔌", max = 6, stats = {speed = 7, shock = 5}},
+	survolt = {name = "Survoltage", theme = "foudre", q = 1, icon = "🔌", max = 6, stats = {flat = 3, shock = 6}},
 	orage = {name = "Appel de l'orage", theme = "foudre", q = 3, icon = "🌩", max = 4, stats = {storm = 1}},
 
 	sang = {name = "Sang chaud", theme = "sang", q = 1, icon = "🩸", max = 8, stats = {leech = 3, regen = 0.3}},
@@ -41,6 +41,8 @@ const LIST := {
 	forge = {name = "Bras de forge", theme = "acier", q = 0, icon = "💪", stats = {dmg = 15}},
 	chene = {name = "Peau de chêne", theme = "acier", q = 0, icon = "🌳", stats = {life = 18}},
 	cuir = {name = "Cuir bouilli", theme = "acier", q = 0, icon = "🛡", stats = {armor = 14}},
+	lestee = {name = "Arme lestée", theme = "acier", q = 0, icon = "⚓", stats = {flat = 4}},
+	runes = {name = "Runes de guerre", theme = "acier", q = 2, icon = "🪬", stats = {flat = 7, armor = 6}},
 	racine = {name = "Enraciné", theme = "acier", q = 1, icon = "🌲", max = 4, stats = {rooted = 25}},
 	rempart = {name = "Dernier rempart", theme = "acier", q = 2, icon = "🏰", max = 3, stats = {rampart = 20, life = 10}},
 	ronces = {name = "Armure de ronces", theme = "acier", q = 2, icon = "🌵", max = 4, stats = {thorns = 1, armor = 10}},
@@ -54,6 +56,7 @@ const LIST := {
 	geants = {name = "Tueur de géants", theme = "chasse", q = 1, icon = "👹", max = 4, stats = {vgiant = 50}},
 	coup = {name = "Coup de grâce", theme = "chasse", q = 1, icon = "🎯", stats = {critd = 40}},
 	faucheuse = {name = "Faucheuse", theme = "chasse", q = 2, icon = "💀", max = 4, stats = {exec = 6}},
+	fatal = {name = "Instant fatal", theme = "chasse", q = 3, icon = "✴", max = 3, stats = {overcrit = 8, crit = 8}},
 	heros = {name = "Destin de héros", theme = "chasse", q = 4, icon = "👑", stats = {speed = 20, crit = 12, critd = 50}},
 
 	cadence = {name = "Cadence", theme = "vent", q = 0, icon = "🥁", stats = {speed = 9}},
@@ -66,7 +69,7 @@ const LIST := {
 
 	detrousseur = {name = "Détrousseur", theme = "fortune", q = 0, icon = "👛", stats = {gold = 12}},
 	prime = {name = "Prime de guerre", theme = "fortune", q = 1, icon = "📯", max = 6, stats = {goldwave = 20}},
-	mercenaire = {name = "Solde du mercenaire", theme = "fortune", q = 1, icon = "🪙", max = 6, stats = {gold = 8, dmg = 12}},
+	mercenaire = {name = "Solde du mercenaire", theme = "fortune", q = 1, icon = "🪙", max = 6, stats = {gold = 8, flat = 3.5}},
 	avarice = {name = "Avarice", theme = "fortune", q = 2, icon = "🐉", max = 4, stats = {greed = 7}},
 
 	etude = {name = "Esprit d'étude", theme = "esprit", q = 1, icon = "📖", max = 5, stats = {xp = 15}},

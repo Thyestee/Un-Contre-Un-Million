@@ -184,7 +184,7 @@ static func weapon_card(w: Dictionary, width := 250.0) -> PanelContainer:
 	if t.get("guard", false):
 		v.add_child(label("Mêlée : -%d %% dégâts subis, soigne en tuant" % roundi((1.0 - Weapons.GUARD) * 100.0), 13, GREEN))
 	for a in w.affixes:
-		v.add_child(label("◆ " + Weapons.affix_text(a), 15, q.color.lightened(0.45)))
+		v.add_child(label("◆ " + Weapons.affix_text(w, a), 15, q.color.lightened(0.45)))
 	if w.power != "":
 		var pw := label("★ " + Weapons.POWERS[w.power].text, 15, GOLD)
 		pw.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

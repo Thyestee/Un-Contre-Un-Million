@@ -8,6 +8,8 @@ var _players: Array[AudioStreamPlayer] = []
 var _next := 0
 var _last := {}
 var _music: AudioStreamPlayer
+var _hum: AudioStreamPlayer
+var _humming := false
 var _task := -1
 var _song: PackedByteArray
 
@@ -30,6 +32,7 @@ func _ready() -> void:
 	_make("ice", 0.12, 2400, 1700, 0.55, 0.16)
 	_make("zap", 0.22, 1700, 200, 0.7, 0.45, true)
 	_make("dash", 0.2, 300, 800, 0.9, 0.3)
+	_make("step", 0.07, 170, 90, 0.6, 0.3)
 	_make("jump", 0.12, 240, 420, 0.1, 0.25)
 	_make("click", 0.05, 900, 700, 0.1, 0.3)
 	_make("nope", 0.18, 170, 120, 0.1, 0.35, true)
@@ -44,12 +47,21 @@ func _ready() -> void:
 	_notes("level", [659, 784, 988, 1319], 0.07, 0.4)
 	_music = AudioStreamPlayer.new()
 	add_child(_music)
+	_hum = AudioStreamPlayer.new()
+	_hum.stream = _crackle()
+	_hum.volume_db = -60.0
+	add_child(_hum)
 	if DisplayServer.get_name() != "headless":
 		_task = WorkerThreadPool.add_task(_compose)
 	apply_volume.call_deferred()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if _hum.playing:
+		_hum.volume_db = move_toward(_hum.volume_db, -9.0 if _humming else -60.0, delta * (400.0 if _humming else 260.0))
+		if not _humming and _hum.volume_db <= -59.0:
+			_hum.stop()
+	_humming = false # whoever hums says so every frame
 	if _task >= 0 and WorkerThreadPool.is_task_completed(_task):
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
@@ -83,6 +95,33 @@ func play(id: String, pitch := 1.0, volume := 0.0, gap := 0.04) -> void:
 	p.pitch_scale = maxf(pitch * randf_range(0.94, 1.06), 0.05)
 	p.volume_db = volume
 	p.play()
+
+
+## The ray of lightning, for as long as this is called with `on`.
+func hum(on: bool) -> void:
+	if on:
+		_humming = true
+		if not _hum.playing:
+			_hum.play(randf() * 0.5)
+
+
+## A second of buzz and crackle that loops.
+func _crackle() -> AudioStreamWAV:
+	var out := PackedFloat32Array()
+	var low := 0.0
+	var snap := 0.0
+	for i in RATE:
+		var t := float(i) / RATE
+		if randf() < 0.0022:
+			snap = randf_range(0.4, 1.0)
+		snap *= 0.985
+		low += (randf_range(-1, 1) - low) * 0.5
+		var buzz := (1.0 if fmod(t * 98.0, 1.0) < 0.5 else -1.0) * 0.10 + sin(TAU * 196.0 * t) * 0.10 + sin(TAU * 588.0 * t + 3.0 * sin(TAU * 7.0 * t)) * 0.05
+		out.append(buzz * (0.8 + 0.2 * sin(TAU * 13.0 * t)) + low * snap * 0.55)
+	var s := _stream(_pack(out))
+	s.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	s.loop_end = RATE
+	return s
 
 
 func _stream(bytes: PackedByteArray) -> AudioStreamWAV:

@@ -1,6 +1,6 @@
 extends Node
 ## Do the enemies find their way? The player stands still behind the scenery of each place, and the
-## test counts who stays put behind something, far from the fight. Needs a graphics card.
+## test counts who stays put behind something, further than the crowd that queues for its turn. Needs a graphics card.
 ## Run: godot --path . res://tests/paths.tscn -- --no-save [--place=N]
 
 const COUNT := 121
@@ -13,7 +13,7 @@ var arena: Arena
 func _ready() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	Engine.max_fps = 0
-	arena = Arena.create(int(G.args.get("place", "0")))
+	arena = Arena.create(int(G.args.get("place", "0")), int(G.args.get("layout", "0")))
 	add_child(arena)
 	var horde := Horde.new()
 	add_child(horde)
@@ -64,11 +64,19 @@ func _run(horde: Horde, at: Vector3) -> int:
 		if int(data[i + 8]) in [0, 7]:
 			continue
 		var moved := Vector2(data[i] - before[i], data[i + 2] - before[i + 2]).length()
-		if moved < 2.0 and Vector2(data[i] - at.x, data[i + 2] - at.z).length() > 6.0 and _hidden(Vector2(data[i], data[i + 2]), Vector2(at.x, at.z)):
+		if moved < 2.0 and Vector2(data[i] - at.x, data[i + 2] - at.z).length() > 9.0 and _hidden(Vector2(data[i], data[i + 2]), Vector2(at.x, at.z)):
 			late += 1
 			var id := 0
 			while id < 13 and i / 24 >= horde._offsets[id + 1]:
 				id += 1
 			who[Bestiary.LIST[id].name] = who.get(Bestiary.LIST[id].name, 0) + 1
+			if G.args.has("trace"):
+				var near := []
+				for k in arena.obstacles.size() / 2:
+					var o := arena.obstacles[k * 2]
+					var e := arena.obstacles[k * 2 + 1]
+					if Vector2(o.x - data[i], o.y - data[i + 2]).length() < o.z + maxf(e.x, e.y) + 2.0:
+						near.append("(%.1f %.1f r%.2f %.1fx%.1f)" % [o.x, o.y, o.z, e.x, e.y])
+				print("    %s en (%.1f, %.1f), état %d, bougé de %.1f : %s" % [Bestiary.LIST[id].name, data[i], data[i + 2], int(data[i + 8]), moved, " ".join(near)])
 	print("  joueur en (%.0f, %.0f) : %d ennemis sur %d sont coincés derrière un obstacle après %d s" % [at.x, at.z, late, horde.total, SECONDS], "  ", who)
 	return late

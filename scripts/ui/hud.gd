@@ -29,10 +29,10 @@ var _note_t := 0.0
 func _ready() -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_IGNORE
-	horde.enemy_hit.connect(func(pos, dmg, crit):
+	horde.enemy_hit.connect(func(pos, dmg, crit, _cls):
 		_hitmark = 0.12
 		if _pops.size() < 70:
-			_pops.append([pos + Vector3(0, randf_range(-0.2, 0.6), 0), G.short(maxf(dmg, 1.0)), UiKit.GOLD.lightened(0.2) if crit else Color.WHITE, 38 if crit else 26, 0.0, randf_range(-40, 40)]))
+			_pops.append([pos + Vector3(0, randf_range(-0.2, 0.6), 0), G.short(maxf(dmg, 1.0)) + ("!" if crit > 1 else ""), [Color.WHITE, UiKit.GOLD.lightened(0.2), Color("ff6a3c")][crit], [26, 38, 52][crit], 0.0, randf_range(-40, 40)]))
 	horde.killed.connect(func(n):
 		_streak += n
 		_streak_t = 1.6)

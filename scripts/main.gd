@@ -13,7 +13,7 @@ extends Node3D
 ##   --only=3:5,8:1       replace the wave with 5 of class 3 and 1 of class 8
 ##   --sim=N              shop as the bot would for waves 1..wave-1, after spending N souls
 ##   --screen=title|camp|wave --tab=N   --fps   --no-hud   --speed=X   --pose=x,z,yaw,pitch[,height]
-##   --place=0..3         village, cemetery, sewer, city
+##   --place=0..3         village, cemetery, sewer, city    --layout=N   its seed
 
 enum State { TITLE, CAMP, WAVE, OVER }
 
@@ -43,7 +43,7 @@ var _world := WorldEnvironment.new()
 func _ready() -> void:
 	_apply_args()
 	var t := Time.get_ticks_msec()
-	arena = Arena.create(_place())
+	arena = Arena.create(_place(), _layout())
 	add_child(arena)
 	if G.args.has("fps"):
 		print("[jeu] %s : %d ms, %d obstacles" % [Arena.PLACES[arena.place].name, Time.get_ticks_msec() - t, arena.obstacles.size() / 2])
@@ -81,7 +81,7 @@ func _ready() -> void:
 			player.hurt(d, f, k))
 	horde.killed.connect(_on_killed)
 	horde.enemy_killed.connect(func(_p, _c): Sfx.play("kill", 1.0, -7.0, 0.05))
-	horde.enemy_hit.connect(func(_p, _d, _c): Sfx.play("hit", 1.0, -9.0, 0.05))
+	horde.enemy_hit.connect(func(_p, _d, crit, _c): Sfx.play("hit", [1.0, 0.85, 0.6][crit], [-9.0, -7.0, -2.0][crit], 0.05))
 	horde.effect.connect(_on_effect)
 	player.died.connect(_on_died)
 	camp.launch.connect(_start_wave)
@@ -116,6 +116,7 @@ func _ready() -> void:
 		if not G.args.has("screen"):
 			_enter_camp(0)
 	match G.args.get("screen", ""):
+		"options": menu.options(_to_title)
 		"camp": _enter_camp(int(G.args.get("tab", "0")))
 		"wave":
 			_enter_camp(0)
@@ -177,19 +178,26 @@ func _place() -> int:
 	return int(G.args.place) if G.args.has("place") else Waves.place(G.wave, G.run_seed)
 
 
+## Every stay of every run has its own layout.
+func _layout() -> int:
+	@warning_ignore("integer_division")
+	return int(G.args.layout) if G.args.has("layout") else hash([G.run_seed, (mini(G.wave, Waves.LAST) - 1) / Waves.STAY]) % 1000000
+
+
 ## Moves everyone to the place of the next wave, if it is not here.
 func _travel() -> void:
-	if _place() == arena.place:
+	if _place() == arena.place and _layout() == arena.layout:
 		return
 	horde.clear()
 	arena.queue_free()
 	_sun.queue_free()
-	arena = Arena.create(_place())
+	arena = Arena.create(_place(), _layout())
 	add_child(arena)
 	_environment()
 	player.arena = arena
 	arsenal.arena = arena
 	horde.enter(arena)
+	fx.clean()
 	player.respawn()
 
 
@@ -337,12 +345,12 @@ func _on_effect(pos: Vector3, radius: float, kind: int) -> void:
 			fx.blast(pos + Vector3.UP * 0.5, radius)
 			Sfx.play("boom", 1.2, -5.0, 0.08)
 		3:
-			fx.blast(pos + Vector3.UP * 0.5, radius, Palette.GREEN.lightened(0.5), Palette.GREEN)
+			fx.blast(pos + Vector3.UP * 0.5, radius, Fx.C_GAS[0], Fx.C_GAS[1], 0.45, 0.6)
 			Sfx.play("boom", 0.7, -8.0, 0.1)
 		4:
 			fx.ring(pos, radius, Palette.BONE, Palette.GREEN, 0.7)
 		5:
-			fx.blast(pos + Vector3.UP, radius, Palette.VIOLET.lightened(0.5), Palette.VIOLET, 0.35)
+			fx.blast(pos + Vector3.UP, radius, Fx.C_SOUL[0], Fx.C_SOUL[1], 0.35, 0.7)
 			Sfx.play("teleport", 1.0, -10.0, 0.1)
 
 
@@ -506,16 +514,16 @@ func _process(delta: float) -> void:
 				_show_death()
 	elif state == State.TITLE:
 		_orbit += delta * 0.05
-		player.position = Vector3(cos(_orbit) * 26.0, 0, sin(_orbit) * 26.0)
+		player.position = Vector3(cos(_orbit) * 2.5, 0, sin(_orbit) * 2.5) # a slow look around from the middle
 		player.position.y = Arena.ground(player.position.x, player.position.z) + 1.8
-		player.yaw = -_orbit + PI / 2.0
-		player.pitch = -0.06
+		player.yaw = -_orbit - PI / 2.0
+		player.pitch = 0.02
 	if G.args.has("no-hud"):
 		hud.visible = false
 	if G.args.has("pose") and state != State.TITLE:
 		var p: PackedFloat64Array = G.args.pose.split_floats(",")
 		player.position = Vector3(p[0], Arena.ground(p[0], p[1]), p[1])
-		player.yaw = deg_to_rad(p[2])
+		player.yaw = deg_to_rad(p[2] + (p[5] * (_time - float(G.args.get("shot-at", "3"))) if p.size() > 5 else 0.0)) # the last one turns
 		player.pitch = deg_to_rad(p[3])
 		if p.size() > 4:
 			player.position.y += p[4]

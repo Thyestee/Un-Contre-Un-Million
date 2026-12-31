@@ -25,6 +25,14 @@ void fragment() {
 	if (!FRONT_FACING && wind <= 0.0) NORMAL = -NORMAL;
 	float up = wind > 0.0 ? v_low * 4.0 - 0.7 : v_up; // blades of grass: dark at the root, light at the tip
 	vec3 c = COLOR.a > 0.88 && COLOR.a < 0.97 ? masonry(COLOR.rgb, v_n) : COLOR.rgb;
+	// Worn matter: blotches, coarse grain and scratches.
+	float mid = 1.0 - smoothstep(14.0, 45.0, v_vd);
+	if (mid > 0.0 && wind <= 0.0) {
+		float g = cel_noise(v_wp * 1.7) * 0.35 + cel_noise(v_wp * 6.5) * 0.35 + cel_noise(v_wp * 21.0) * 0.3;
+		c *= 1.0 + (g - 0.5) * 0.7 * mid;
+	}
+	// The scenery steps back so that enemies stand out.
+	c = mix(vec3(dot(c, vec3(0.35, 0.5, 0.15))), c, 0.78);
 	ALBEDO = painted(c, up, 1.0, grain);
 	ROUGHNESS = COLOR.a < 0.85 ? 0.3 : 1.0;
 	if (wind <= 0.0) EMISSION = rim_light(NORMAL, VIEW, v_up) * 0.35 * (1.0 - smoothstep(20.0, 60.0, v_vd));

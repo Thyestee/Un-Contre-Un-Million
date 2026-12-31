@@ -4,17 +4,19 @@ class_name Stats
 
 const TEXT := {
 	dmg = "+%s %% dégâts",
+	flat = "+%s dégâts fixes",
 	speed = "+%s %% vitesse d'attaque",
 	crit = "+%s %% chances de critique",
 	critd = "+%s %% dégâts critiques",
+	overcrit = "+%s %% chances qu'un critique soit un supercritique",
 	area = "+%s %% taille des attaques",
 	reach = "+%s %% portée",
 	life = "+%s %% vie max",
 	leech = "+%s %% de vie par 10 ennemis tués",
 	armor = "+%s armure",
 	move = "+%s %% vitesse de déplacement",
-	cdr = "-%s %% de recharge des techniques",
-	special = "+%s %% dégâts des techniques",
+	cdr = "-%s %% de recharge des techniques et des pouvoirs",
+	special = "+%s %% dégâts des techniques et des pouvoirs",
 	echo = "%s %% de chances de frapper deux fois",
 	boom = "%s %% de chances qu'un tué explose",
 	burn = "%s %% de chances d'embraser",
@@ -40,7 +42,7 @@ const TEXT := {
 	pierce = "Les tirs traversent %s ennemi de plus",
 	shots = "+%s projectile par tir",
 	chain = "+%s rebond d'éclair",
-	perfect = "Une attaque sur quatre est un critique à dégâts doublés",
+	perfect = "Une attaque sur quatre : dégâts doublés et +100 %% de critique",
 	whirl = "Le Tourbillon dure deux fois plus longtemps",
 	axes = "Le Lancer boomerang envoie trois haches",
 	aftershock = "Le Séisme est suivi de deux répliques",
@@ -74,6 +76,11 @@ const TEXT := {
 }
 
 
+## Flat damage found during a run grows as weapons do, or it would be worth nothing after ten waves.
+static func flat_scale(wave: int) -> float:
+	return pow(Weapons.GROWTH, wave - 1)
+
+
 static func table() -> Dictionary:
 	var s := {}
 	for key in TEXT:
@@ -83,10 +90,14 @@ static func table() -> Dictionary:
 
 static func text(key: String, value: float) -> String:
 	var t: String = TEXT[key]
+	if key == "flat":
+		value *= flat_scale(G.wave)
+		if absf(value) >= 10.0:
+			value = roundf(value)
 	var n := ("%.1f" % value).trim_suffix(".0").replace(".", ",")
 	if value < 0.0:
 		t = t.trim_prefix("+")
-	return t % n if "%s" in t else t
+	return t % n if "%s" in t else t.replace("%%", "%")
 
 
 static func describe(bonus: Dictionary, times := 1.0, glue := ", ") -> String:

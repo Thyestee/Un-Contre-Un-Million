@@ -54,8 +54,13 @@ void light() {
 	float ndh = max(dot(NORMAL, h), 0.0);
 	if (LIGHT_IS_DIRECTIONAL) {
 		float shadow = smoothstep(0.25, 0.7, ATTENUATION);
+#ifdef CRISP // flat tones with hard borders
+		float mid = smoothstep(-0.015, 0.025, ndl) * smoothstep(0.4, 0.5, ATTENUATION);
+		float full = smoothstep(0.44, 0.48, ndl) * shadow;
+#else
 		float mid = smoothstep(-0.06, 0.14, ndl) * mix(0.0, 1.0, shadow);
 		float full = smoothstep(0.34, 0.62, ndl) * shadow;
+#endif
 		DIFFUSE_LIGHT += LIGHT_COLOR / PI * (mid * 0.58 + full * 0.42);
 		float gloss = ROUGHNESS < 0.5
 			? smoothstep(0.4, 0.8, pow(ndh, 48.0)) * 0.9 + smoothstep(0.1, 0.9, pow(ndh, 8.0)) * 0.22

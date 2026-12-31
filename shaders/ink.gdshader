@@ -13,10 +13,16 @@ float lin(vec2 uv, mat4 inv) {
 }
 vec3 nrm(vec2 uv) { return texture(normal_tex, uv).xyz * 2.0 - 1.0; }
 
+bool foe(vec2 uv) { float r = texture(normal_tex, uv).a; return (r > 0.72 && r < 0.88) || (r > 0.12 && r < 0.26); } // see enemy.gdshader
+
 void vertex() { POSITION = vec4(VERTEX.xy * 2.0, 1.0, 1.0); }
 void fragment() {
 	vec2 px = thickness * max(1.0, VIEWPORT_SIZE.y / 1080.0) / VIEWPORT_SIZE;
 	vec2 uv = SCREEN_UV;
+	// Enemies wear a line twice as bold as the scenery.
+	vec2 w = px * 1.9;
+	bool bold = foe(uv) || foe(uv + w) || foe(uv - w) || foe(uv + vec2(w.x, -w.y)) || foe(uv + vec2(-w.x, w.y));
+	if (bold) px = w;
 	float c = lin(uv, INV_PROJECTION_MATRIX);
 	vec2 o1 = vec2(px.x, px.y), o2 = vec2(px.x, -px.y);
 	float a1 = lin(uv + o1, INV_PROJECTION_MATRIX), a2 = lin(uv - o1, INV_PROJECTION_MATRIX);
@@ -29,5 +35,5 @@ void fragment() {
 	ink = max(ink, smoothstep(0.55, 1.1, dn) * 0.55 * (1.0 - smoothstep(10.0, 28.0, c)));
 	ALBEDO = vec3(0.022, 0.014, 0.036);
 	// Far lines thin out, or a distant crowd turns into a black mass.
-	ALPHA = ink * mix(0.92, 0.32, smoothstep(6.0, 40.0, c)) * (1.0 - smoothstep(60.0, 220.0, c) * 0.8);
+	ALPHA = ink * (bold ? mix(1.0, 0.6, smoothstep(10.0, 45.0, c)) : mix(0.72, 0.22, smoothstep(6.0, 40.0, c))) * (1.0 - smoothstep(60.0, 220.0, c) * 0.8);
 }

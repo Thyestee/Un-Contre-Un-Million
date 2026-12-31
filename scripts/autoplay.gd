@@ -33,8 +33,8 @@ func _process(delta: float) -> void:
 		var turn := wrapf(atan2(-d.x, -d.z) - p.yaw, -PI, PI)
 		p.yaw = wrapf(p.yaw + clampf(turn, -9.0 * delta, 9.0 * delta), -PI, PI)
 		p.pitch = clampf(-atan2(0.8, maxf(h.near_dist, 1.0)), -0.6, 0.0)
-	var reach: float = {arc = 4.6, slam = 5.0, line = 7.5, spray = 7.0, bolt = 20.0, shot = 30.0}[t.shape] * G.stats.reach_mult
-	var ranged: bool = t.shape in ["shot", "bolt"]
+	var reach: float = {arc = 4.6, slam = 5.0, line = 7.5, spray = 7.0, beam = 20.0, shot = 30.0}[t.shape] * G.stats.reach_mult
+	var ranged: bool = t.shape in ["shot", "beam"]
 	p.in_attack = seen and h.near_dist < reach * 1.2
 	p.in_special = seen and h.near_dist < 7.0
 	if t.has("place"): # aim for a moment, strike on release

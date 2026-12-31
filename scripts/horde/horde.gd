@@ -5,7 +5,7 @@ extends Node3D
 ## what happened a few frames later. Every enemy is an individual, nothing is counted twice.
 
 signal player_hit(damage: float, flags: int, push: Vector2)
-signal enemy_hit(pos: Vector3, damage: float, crit: bool)
+signal enemy_hit(pos: Vector3, damage: float, crit: int, cls: int) # crit: 1, or 2 for a supercritical hit
 signal enemy_killed(pos: Vector3, cls: int)
 signal effect(pos: Vector3, radius: float, kind: int)
 signal shot_hit(slot: int, count: int)
@@ -120,7 +120,7 @@ func setup(cap: int, arena: Arena) -> bool:
 	_decals = _multimesh(_quad(), preload("res://shaders/decal.gdshader"), {}, slots, huge)
 	for id in CLASSES:
 		var d: Dictionary = Bestiary.LIST[id]
-		var look := {pose = d.pose, model_height = d.height}
+		var look := {pose = d.pose, model_height = d.height, blood = Palette.BLOOD[d.race], bony = d.race == 3}
 		var joints: Resource = load("res://models/enemy_%02d.res" % id)
 		look.joints = joints.get_meta("joints")
 		_mm.append(_multimesh(load("res://models/enemy_%02d_far.res" % id), preload("res://shaders/enemy.gdshader"), look, _slots[id], huge))
@@ -338,7 +338,8 @@ func new_id() -> int:
 
 
 ## Everything the player throws at the horde is one of three shapes. `hit` holds
-## damage, knock, element, crit, critd (multiplier). An enemy is hit once per id.
+## damage, knock, element (flags, plus a fraction: extra strength of the flames), crit and overcrit
+## (chances, 0..1), critd (multiplier). An enemy is hit once per id.
 func sphere(pos: Vector3, radius: float, hit: Dictionary, id := 0, slot := -1) -> void:
 	_push(pos, 0.0, Vector3.ZERO, radius, 0.0, hit, id, slot)
 
@@ -361,7 +362,7 @@ func reset_slot(slot: int) -> void:
 func _push(a: Vector3, type: float, b: Vector3, size: float, angle: float, hit: Dictionary, id: int, slot: int) -> void:
 	if _shapes.size() < 512:
 		_shapes.append([a.x, a.y, a.z, type, b.x, b.y, b.z, size, hit.damage, angle, hit.get("knock", 0.0), hit.get("element", 0.0),
-			float(id if id > 0 else new_id()), hit.get("crit", 0.0), hit.get("critd", 1.5), float(slot)])
+			float(id if id > 0 else new_id()), floorf(minf(hit.get("crit", 0.0), 1.0) * 1000.0) + minf(hit.get("overcrit", 0.0), 0.999), hit.get("critd", 1.5), float(slot)])
 
 
 # --- Per frame -----------------------------------------------------------------
@@ -380,8 +381,8 @@ func step(delta: float, player_pos: Vector3, player_vel: Vector3, player_alive: 
 	var n := mini(_shapes.size(), MAX_SHAPES)
 	# Small waves appear close by, so nobody waits for a lone zombie to cross the field.
 	var spread := clampf(log(maxf(total, 1.0)) / log(5000.0), 0.0, 1.0)
-	var inner := lerpf(14.0, 34.0, spread) if total < 20000 else 28.0
-	var outer := lerpf(26.0, 62.0, spread) if total < 20000 else 72.0
+	var inner := lerpf(11.0, 27.0, spread) if total < 20000 else 23.0
+	var outer := lerpf(20.0, 49.0, spread) if total < 20000 else 60.0
 	rd.buffer_update(_buf.params, 0, 128, _params(player_pos, player_vel, player_alive, dt, inner, outer, n))
 	if n > 0:
 		var data := PackedFloat32Array()
@@ -477,7 +478,7 @@ func _on_readback(data: PackedByteArray) -> void:
 		if kind == 2:
 			enemy_killed.emit(pos, int(data.decode_float(k + 20)))
 		else:
-			enemy_hit.emit(pos, data.decode_float(k + 12), kind == 1)
+			enemy_hit.emit(pos, data.decode_float(k + 12), mini(kind, 1) if kind < 3 else 2, int(data.decode_float(k + 20)))
 	for i in mini(data.decode_u32(32), 32):
 		var k := (712 + i * 8) * 4
 		effect.emit(Vector3(data.decode_float(k), data.decode_float(k + 4), data.decode_float(k + 8)), data.decode_float(k + 12), int(data.decode_float(k + 16)))

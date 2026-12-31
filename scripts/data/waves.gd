@@ -32,7 +32,7 @@ static func dmg_mult(wave: int) -> float:
 
 
 static func speed_mult(wave: int) -> float:
-	return 1.0 + 0.35 * (wave - 1.0) / (LAST - 1.0)
+	return 1.0 + 0.3 * (wave - 1.0) / (LAST - 1.0)
 
 
 ## Prices follow the gold a wave brings in, a little more slowly.

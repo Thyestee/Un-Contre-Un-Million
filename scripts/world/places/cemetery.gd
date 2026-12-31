@@ -7,70 +7,95 @@ const WITCH := Color("9dff7a") # what glows behind the doors
 
 
 func _build() -> void:
-	_copy("angel", 0, -7, 1.25)
-	_block(0, -7, 1.3, 4.5)
-	for c in [[36, 13, -1.57], [30, -34, 2.4], [-34, 30, 0.8], [-13, -52, 0.0], [62, -14, -1.2], [58, 38, -2.2], [12, 58, 3.1], [-66, -8, 1.57]]:
-		_crypt(c[0], c[1], c[2])
-	_chapel(-50, -46, 0.5)
+	plaza = _rng.randf_range(9.5, 12.0)
+	_spokes(_rng.randi_range(4, 6), plaza - 1.5, 1.7, 0.7)
+	var a := _rng.randf_range(PI * 1.25, PI * 1.75)
+	_copy("angel", cos(a) * 7.0, sin(a) * 7.0, 1.25)
+	_block(cos(a) * 7.0, sin(a) * 7.0, 1.3, 4.5)
+	for i in 90:
+		var p := _anywhere(38, 82)
+		var yaw := _rng.randf() * TAU
+		if _room(p, Vector2(9.5, 14), yaw, 2.5, 0.2) or i == 89:
+			_chapel(p.x, p.y, yaw)
+			break
+	var crypts := _rng.randi_range(8, 13)
+	_along(15.0, 6.6, func(p: Vector2, way: Vector2):
+		var yaw := atan2(way.x, way.y)
+		if crypts > 0 and _rng.randf() < 0.55 and _room(p, Vector2(3.3, 3.8), yaw, 2.6):
+			crypts -= 1
+			_crypt(p.x, p.y, yaw))
+	_along(21.0, 2.8, func(p: Vector2, way: Vector2): # lanterns and braziers along the paths
+		if p.length() > plaza + 2.0 and p.length() < 90.0 and _off(p) > 0.3 and _free(p, 1.7):
+			if _rng.randf() < 0.65:
+				_lantern(p.x, p.y, atan2(way.x, way.y), Color("ffa54e") if _rng.randf() < 0.65 else WITCH)
+			else:
+				_prop("brazier", p.x, p.y)
+				_lamp(Vector3(p.x, ground(p.x, p.y) + 1.6, p.y), Color("ff9d45"), 10.0, 1.7))
 	_graves()
-	for i in 24:
-		var p := Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(20, 98)
-		if minf(absf(p.x), absf(p.y)) > 6.0 and _free(p, 3.0):
-			_copy("dead_%d" % (i % 2), p.x, p.y, _rng.randf_range(0.95, 1.5))
+	for i in 46:
+		var p := _anywhere(plaza + 6.0, 98)
+		if _off(p) > 1.0 and _free(p, 2.8):
+			_copy("dead_%d" % (i % 2), p.x, p.y, _rng.randf_range(0.95, 1.6))
 			_block(p.x, p.y, 0.5, 4.0)
-	for i in 10:
-		var p := Vector2.from_angle(_rng.randf() * TAU) * _rng.randf_range(30, 98)
-		if _free(p, 3.0):
+	for i in 16:
+		var p := _anywhere(plaza + 8.0, 98)
+		if _off(p) > 1.5 and _free(p, 3.2):
 			_rock(p.x, p.y, _rng.randf_range(0.8, 1.6))
-	for i in 4: # lanterns along the paths, on alternate sides
-		var d := Vector2.from_angle(PI / 2.0 * i)
-		for k in 4:
-			var p := d * (13.0 + k * 21.0) + d.orthogonal() * (5.2 if k % 2 else -5.2)
-			if _free(p, 1.5):
-				_lantern(p.x, p.y, atan2(d.x, d.y) + PI / 2.0 * (1 if k % 2 else -1), Color("ffa54e") if (i + k) % 3 else WITCH)
+	_lean(["urn", "candles", "skulls", "rubble", "coffin", "ivy", "bones", "moss", "shovel", "urn"], 0.42)
+	_sprinkle(["statue", "column", "stub", "rubble", "coffin", "urn", "cross", "stump", "bench", "cross", "stub"], 110)
+	_sprinkle(["candles", "skulls", "bones", "pebbles", "mushrooms", "leaves", "leaves", "fern", "moss", "shovel", "glowcaps", "pumpkins"], 640)
+	for i in 70:
+		var q := _anywhere(plaza + 5.0, 102)
+		if _off(q) > 0.6 and _free(q, 0.3):
+			_copy("bush", q.x, q.y, _rng.randf_range(0.6, 1.2), 0.12)
 	var post := _model(_boundary)
 	for i in 134:
-		var a := TAU * i / 134.0
-		_stamp(post, cos(a) * 107.0, sin(a) * 107.0, -a + PI / 2.0, 0.3)
+		var b := TAU * i / 134.0
+		_stamp(post, cos(b) * 107.0, sin(b) * 107.0, -b + PI / 2.0, 0.3)
 	_pines()
-	_grass(6500, 1.35, [Color("7f8a5e"), Color("666f52")])
+	_grass(9000, 1.35, [Color("7f8a5e"), Color("666f52")])
 
 
-## Nothing within `r` of this point yet.
-func _free(p: Vector2, r: float) -> bool:
-	for i in obstacles.size() / 2:
-		if _distance(i, p.x, p.y).z < r:
-			return false
-	return true
-
-
+## Plots of graves wherever there is room, some of them fenced.
 func _graves() -> void:
-	for plot in [[17, 12, 5, 4], [17, -44, 3, 6], [-46, 11, 7, 3], [-40, -34, 6, 4], [42, -40, 6, 4], [18, 74, 6, 3], [-38, 48, 6, 6], [40, 52, 3, 4], [72, 10, 3, 6], [-86, -34, 4, 6], [18, -84, 6, 4], [-92, 16, 4, 6]]:
-		var fenced: bool = plot[2] * plot[3] >= 24
-		for i in plot[2]:
-			for j in plot[3]:
-				var p := Vector2(plot[0] + i * 3.7 + _rng.randf_range(-0.25, 0.25), plot[1] + j * 4.7 + _rng.randf_range(-0.2, 0.2))
-				if _rng.randf() < 0.2 or p.length() > 100.0 or not _free(p, 1.4):
+	var plots := 0
+	var bars := _model(_fence)
+	for t in 260:
+		if plots >= 17:
+			break
+		var cols := _rng.randi_range(3, 7)
+		var rows := _rng.randi_range(2, 6)
+		var half := Vector2(cols * 3.7, rows * 4.7) * 0.5
+		var c := _anywhere(plaza + 7.0, 94)
+		var yaw := snappedf(_rng.randf() * TAU, PI / 8.0)
+		if not _room(c, half, yaw, 1.8, 0.6):
+			continue
+		plots += 1
+		for i in cols:
+			for j in rows:
+				var p := c + (Vector2((i + 0.5) * 3.7 + _rng.randf_range(-0.25, 0.25), (j + 0.5) * 4.7 + _rng.randf_range(-0.2, 0.2)) - half).rotated(-yaw)
+				if _rng.randf() < 0.16 or p.length() > 101.0 or not _free(p, 1.4):
 					continue
-				var yaw := _rng.randf_range(-0.12, 0.12)
-				var s := _rng.randf_range(1.05, 1.4)
-				_copies.get_or_add("grave_%d" % [0, 0, 1, 2][_rng.randi() % 4], [] as Array[Transform3D]).append(Transform3D(Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, _rng.randf_range(-0.09, 0.05)) * Basis.from_scale(Vector3.ONE * s), Vector3(p.x, ground(p.x, p.y) - 0.05, p.y)))
-				_wall(p.x, p.y, 0.5 * s, 0.26 * s, yaw, 1.1 * s, 0.1)
-				_at(p.x, p.y + 1.35 * s, yaw) # the mound, or a candle
-				_kit.ball(Vector3.ZERO, Vector3(0.48, 0.16, 0.95) * s, Color("5b4a3a").lerp(Palette.MOSS, _rng.randf() * 0.5), 12, 6)
-				if _rng.randf() < 0.22:
-					_kit.tube(Vector3(0.3, 0, -0.75), Vector3(0.3, 0.3, -0.75), 0.05, 0.045, Palette.BONE, 8)
-					_kit.glow = true
-					_kit.ball(Vector3(0.3, 0.37, -0.75), Vector3(0.03, 0.07, 0.03), Color("ffc05a"), 8, 6)
-					_kit.glow = false
-		if fenced: # two rails of iron, open at the ends
-			var bars := _model(_fence)
-			for i in range(0, plot[2] - 1):
-				for j in [-2.4, plot[3] * 4.7 - 1.0]:
-					var p := Vector2(plot[0] + i * 3.7 + 1.85, plot[1] + j)
-					if p.length() < 98.0 and _free(p, 2.4) and i % 3 != 2:
-						_stamp(bars, p.x, p.y)
-						_wall(p.x, p.y, 1.85, 0.12, 0.0, 1.7, 0.05)
+				_grave(p, yaw + _rng.randf_range(-0.12, 0.12))
+		if cols * rows >= 12: # two rails of iron, open at the ends
+			for i in cols:
+				for j in [-half.y - 1.0, half.y + 0.4]:
+					var p := c + Vector2((i + 0.5) * 3.7 - half.x, j).rotated(-yaw)
+					if p.length() < 99.0 and _off(p) > 0.3 and i % 3 != 2 and _free(p, 1.5):
+						_stamp(bars, p.x, p.y, yaw)
+						_wall(p.x, p.y, 1.85, 0.33, yaw, 1.7, 0.05)
+
+
+func _grave(p: Vector2, yaw: float) -> void:
+	var s := _rng.randf_range(1.05, 1.4)
+	_copies.get_or_add("grave_%d" % [0, 0, 1, 2][_rng.randi() % 4], [] as Array[Transform3D]).append(Transform3D(Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, _rng.randf_range(-0.09, 0.05)) * Basis.from_scale(Vector3.ONE * s), Vector3(p.x, ground(p.x, p.y) - 0.05, p.y)))
+	_wall(p.x, p.y, 0.5 * s, 0.26 * s, yaw, 1.1 * s, 0.1)
+	var q := p + Vector2(0, 1.35 * s).rotated(-yaw)
+	_at(q.x, q.y, yaw) # the mound, or what people left on it
+	_kit.ball(Vector3.ZERO, Vector3(0.48, 0.16, 0.95) * s, Color("5b4a3a").lerp(Palette.MOSS, _rng.randf() * 0.5), 12, 6)
+	var luck := _rng.randf()
+	if luck < 0.4:
+		_prop("candles" if luck < 0.16 else "pots" if luck < 0.26 else "skulls" if luck < 0.31 else "mushrooms", q.x, q.y, yaw, 0.8)
 
 
 func _fence() -> void:
@@ -121,6 +146,7 @@ func _crypt(x: float, z: float, yaw: float) -> void:
 		_kit.ball(Vector3(0.13 * s, 5.44, 3.44), Vector3(0.09, 0.1, 0.05), Palette.INK, 10, 7)
 	_lamp(_kit.xf * Vector3(0, 2.4, 3.8), WITCH, 9.0, 1.3)
 	_wall(x, z, 3.0, 3.4, yaw, 5.5)
+	_leanable(x, z, 3.0, 3.4, yaw, false)
 
 
 ## Four broken walls, open at both ends: the horde walks through it.

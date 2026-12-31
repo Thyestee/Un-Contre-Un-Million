@@ -318,9 +318,12 @@ func _arsenal() -> void:
 	var s: Dictionary = G.stats
 	var w0 := G.weapon(0)
 	for line in [
-		["Dégâts par coup", G.num(Weapons.base_damage(w0) * s.dmg_mult)],
+		["Dégâts par coup", G.num(s.blow)],
+		["  arme + dégâts fixes", "%s + %s" % [G.num(s.base), G.num(s.fixed)]],
+		["  bonus en %", "+%d %%" % ((s.dmg_mult - 1.0) * 100.0)],
 		["Coups par seconde", ("%.2f" % (Weapons.TYPES[w0.type].rate * s.speed_mult)).replace(".", ",")],
 		["Critique", "%d %%, ×%s" % [s.crit, ("%.2f" % (1.0 + s.critd / 100.0)).replace(".", ",")]],
+		["Supercritique", "%d %%, ×%s" % [s.overcrit, ("%.2f" % pow(1.0 + s.critd / 100.0, 2.0)).replace(".", ",")]],
 		["Taille des attaques", "×%s" % ("%.2f" % s.area_mult).replace(".", ",")],
 		["Double frappe", "%d %%" % s.echo],
 		["Vie max", G.num(s.max_hp)],

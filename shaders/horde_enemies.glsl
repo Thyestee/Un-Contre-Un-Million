@@ -87,14 +87,23 @@ void on_move() {
 	if (walled) { // first come into view, then fight
 		want = way() * spd;
 		face_player = false;
+		// Wedged against a wall for too long, out of sight: hop further along the way.
+		if (distance(E.p.xz, E.x.xy) > 1.2 || E.x.z > T) { E.x.xy = E.p.xz; E.x.z = T; }
+		else if (T - E.x.z > 6.0) {
+			E.x.z = T;
+			for (int k = 0; k < 4 && sdf(E.p.xz) < D.a.z + 0.7; k++) {
+				vec2 q = E.p.xz + way() * 2.0;
+				E.p.xz = q;
+			}
+		}
 		return;
 	}
 	bool rdy = E.s.z <= 0.0;
 	float sd = E.s.w;
 	switch (CLS) {
 	case CUTTHROAT: // Coupe-jarret: zigzags in, then leaps
-		want = dir * spd + perp * sin(T * 5.0 + sd * 40.0) * spd * 0.9;
-		if (dist < 6.0 && rdy) go(WINDUP);
+		want = dir * spd + perp * sin(T * 3.8 + sd * 40.0) * spd * 0.8;
+		if (dist < 5.0 && rdy) go(WINDUP);
 		break;
 	case BOMBER: // Bombardier: straight at you
 		want = dir * spd * (dist < 14.0 ? 1.35 : 1.0);
@@ -162,7 +171,7 @@ void on_move() {
 void on_strike() {
 	float dmg = D.b.x;
 	switch (CLS) {
-	case CUTTHROAT: E.x.xy = dir; E.v.xyz = vec3(dir.x * 13.0, 4.5, dir.y * 13.0); E.x.z = 0.0; go(DASH); return;
+	case CUTTHROAT: E.x.xy = dir; E.v.xyz = vec3(dir.x * 10.5, 4.2, dir.y * 10.5); E.x.z = 0.0; go(DASH); return;
 	case BOMBER: fx_event(E.p.xyz, D.c.z, 2.0); if (dist < D.c.z) hit_player(dmg, 4u, dir * 10.0); die(false); return;
 	case SHAMAN:
 		for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
@@ -174,10 +183,10 @@ void on_strike() {
 	case BRUTE: slam(D.c.z, dmg, 9.0); rest(1.0); break;
 	case RAM: E.x.z = 0.0; go(DASH); return;
 	case GLUTTON: slam(D.c.z, dmg, 12.0); rest(1.0); break;
-	case SWORDSMAN: E.v.xz = dir * 7.0; melee(D.b.y + 0.6, dmg, 0u, 2.0); rest(1.0); break;
+	case SWORDSMAN: E.v.xz = dir * 5.5; melee(D.b.y + 0.6, dmg, 0u, 2.0); rest(1.0); break;
 	case REVENANT: melee(D.c.z, dmg, 0u, 7.0); rest(1.0); break;
-	case SHAMBLER: E.v.xz = dir * 5.0; melee(D.b.y, dmg, 1u, 0.0); rest(1.0); break;
-	case RUNNER: E.v.xyz = vec3(dir.x * 11.0, 5.0, dir.y * 11.0); E.x.xy = dir; E.x.z = 0.0; go(DASH); return;
+	case SHAMBLER: E.v.xz = dir * 4.0; melee(D.b.y, dmg, 1u, 0.0); rest(1.0); break;
+	case RUNNER: E.v.xyz = vec3(dir.x * 9.0, 4.4, dir.y * 9.0); E.x.xy = dir; E.x.z = 0.0; go(DASH); return;
 	case BLOATED: if (dist < D.c.z) hit_player(dmg, 6u, dir * 6.0); fx_event(E.p.xyz, D.c.z, 3.0); die(false); return;
 	}
 	go(STRIKE);
@@ -191,7 +200,7 @@ void on_dash() {
 	switch (CLS) {
 	case CUTTHROAT: case RUNNER: // leap; hits once while flying
 		dur = 0.9;
-		want = E.x.xy * 11.0;
+		want = E.x.xy * (CLS == CUTTHROAT ? 9.0 : 8.0);
 		if (E.x.z < 0.5 && melee(1.75, dmg, 0u, 2.0)) E.x.z = 1.0;
 		if (t > 0.15 && !air || t > dur) { rest(1.0); go(CLS == CUTTHROAT ? SPECIAL : STRIKE); }
 		break;
@@ -204,13 +213,13 @@ void on_dash() {
 		break;
 	case SHIELD: // shield bash
 		dur = 0.4;
-		want = E.x.xy * 10.0;
+		want = E.x.xy * 8.0;
 		if (E.x.z < 0.5 && melee(1.8, dmg, 0u, 14.0)) E.x.z = 1.0;
 		if (t > dur) { rest(1.0); go(STUN); }
 		break;
 	case RAM: // unstoppable line charge
 		dur = 1.5;
-		want = E.x.xy * 24.0;
+		want = E.x.xy * 18.0;
 		if (E.x.z < 0.5 && melee(1.75, dmg, 4u, 16.0)) E.x.z = 1.0;
 		if (t > 0.1 && sdf(E.p.xz) < D.a.z + 0.15) { fx_event(E.p.xyz, 2.5, 1.0); t = dur + 1.0; } // head first into a wall
 		if (t > dur) { rest(1.0); go(STUN); }
@@ -231,8 +240,8 @@ void on_special() {
 		if (walled) { go(MOVE); return; }
 		dur = 2.0;
 		if (dist < D.b.y + 5.0 && dist > 2.0) {
-			atomicAdd(o[O_KX], uint(int(-dir.x * 26.0 * dt * 256.0)));
-			atomicAdd(o[O_KZ], uint(int(-dir.y * 26.0 * dt * 256.0)));
+			atomicAdd(o[O_KX], uint(int(-dir.x * 19.0 * dt * 256.0)));
+			atomicAdd(o[O_KZ], uint(int(-dir.y * 19.0 * dt * 256.0)));
 			atomicOr(o[O_FLAGS], 8u);
 		}
 		if (t > dur || dist < 3.4) go(WINDUP);
@@ -285,9 +294,9 @@ void take_hits() {
 		}
 		E.e.w = E.m.y;
 		E.m.y = s.d.x;
-		bool crit = rnd() < s.d.y;
-		float dmg = s.c.x * (crit ? s.d.z : 1.0) * (0.9 + 0.2 * rnd());
-		dmg *= CLS < 3 ? P.race.x : CLS < 6 ? P.race.y : CLS < 9 ? P.race.z : CLS < 11 ? P.race.w : P.more.x;
+		int crit = rnd() * 1000.0 < floor(s.d.y) ? rnd() < fract(s.d.y) ? 2 : 1 : 0;
+		float race = CLS < 3 ? P.race.x : CLS < 6 ? P.race.y : CLS < 9 ? P.race.z : CLS < 11 ? P.race.w : P.more.x;
+		float dmg = s.c.x * (crit > 1 ? s.d.z * s.d.z : crit > 0 ? s.d.z : 1.0) * (0.9 + 0.2 * rnd()) * race;
 		if (E.m.w > 0.0) dmg *= P.map.w;
 		if (E.e.y > 0.0) dmg *= P.more.y;
 		vec2 away = type == 0 ? E.p.xz - from.xz : E.p.xz - P.player.xz;
@@ -297,19 +306,18 @@ void take_hits() {
 		}
 		E.v.w -= dmg;
 		if (E.v.w < P.mult.w * D.a.x * P.mult.x) E.v.w = 0.0; // finished off
-		E.m.x = 1.0;
+		int el = int(s.c.w);
+		E.m.x = (el & 8) != 0 ? 2.0 : max(E.m.x, 1.0);
 		float kb = s.c.z * (1.0 - D.c.y);
 		E.v.xz += away * kb;
 		if (st != DASH) E.v.y += kb * 0.25;
-		int el = int(s.c.w);
-		float burn = s.c.x * 0.3 * (1.0 + fract(s.c.w) * 10.0);
-		if (el == 1) { E.e.y = 3.0; E.e.z = max(E.e.z, burn); }
-		if (el == 2 || el == 4 || el == 5) E.e.x = 2.5; // 5: stunned without the cold
-		if (el == 2 || el == 4) E.m.w = 2.5;
-		if (el == 4) { E.e.y = 3.0; E.e.z = max(E.e.z, burn); }
+		float burn = s.c.x * race * 0.3 * (1.0 + fract(s.c.w) * 100.0);
+		if ((el & 1) != 0) { E.e.y = 3.0; E.e.z = max(E.e.z, burn); }
+		if ((el & 6) != 0) E.e.x = 2.5; // cold and stun slow down
+		if ((el & 2) != 0) E.m.w = 2.5;
 		if (slot >= 0) atomicAdd(o[O_SHAPE + uint(slot) * 2u + 1u], 1u);
 		atomicAdd(o[O_HITS], 1u);
-		hit_event(vec3(mid.x, hi.y + 0.2, mid.z), dmg, crit ? 1.0 : 0.0, float(pc.cls));
+		hit_event(vec3(mid.x, hi.y + 0.2, mid.z), dmg, crit > 1 ? 3.0 : float(crit), float(pc.cls));
 	}
 }
 
@@ -406,16 +414,22 @@ void main() {
 	walled = P.pvel.w > 0.5 && dist > 1.0 && wall_between();
 
 	bool buffed = buffs[buff_cell(E.p.xz)] > uint(T * 100.0);
-	spd = D.a.y * P.mult.z * (E.e.x > 0.0 ? 0.4 : 1.0) * (buffed ? 1.35 : 1.0) * (0.88 + 0.24 * E.s.w);
+	spd = D.a.y * P.mult.z * (E.e.x > 0.0 ? 0.4 : 1.0) * (buffed ? 1.35 : 1.0) * (0.88 + 0.24 * E.s.w)
+		* (1.0 + 0.35 * smoothstep(30.0, 50.0, dist)); // stragglers hurry
 	float adt = dt * (E.e.x > 0.0 ? 0.6 : 1.0);
 	E.s.y += adt;
 	E.s.z -= adt;
 	E.e.xy = max(E.e.xy - dt, vec2(0.0));
+	bool zapped = E.m.x > 1.0;
 	E.m.xw = max(E.m.xw - dt * vec2(6.0, 1.0), vec2(0.0));
+	if (zapped && E.m.x <= 1.0) E.m.x = 0.0;
 
 	if (st != DYING && st != REVIVE) {
 		take_hits();
-		if (E.e.y > 0.0) E.v.w -= E.e.z * dt; else E.e.z = 0.0;
+		if (E.e.y > 0.0) {
+			E.v.w -= E.e.z * dt;
+			if (E.v.w < P.mult.w * D.a.x * P.mult.x) E.v.w = 0.0; // the flames finish them off as well
+		} else E.e.z = 0.0;
 		if (buffed) E.v.w = min(E.v.w + D.a.x * P.mult.x * 0.12 * dt, D.a.x * P.mult.x);
 		if (E.v.w <= 0.0) {
 			if (E.x.w > 0.5) { E.x.w = 0.0; E.v.w = D.a.x * P.mult.x * 0.6; go(REVIVE); }
@@ -524,7 +538,8 @@ void main() {
 
 	E.s.x = float(st);
 	en[i] = E;
-	float fx = min(E.m.x, 0.99) + (E.e.y > 0.0 ? 1.0 : 0.0) + (E.m.w > 0.0 ? 2.0 : 0.0) + (buffed ? 4.0 : 0.0);
+	float fx = min(E.m.x, 0.99) + (E.e.y > 0.0 ? 1.0 : 0.0) + (E.m.w > 0.0 ? 2.0 : 0.0) + (buffed ? 4.0 : 0.0)
+		+ 8.0 * ceil(clamp(1.0 - E.v.w / (D.a.x * P.mult.x), 0.0, 1.0) * 7.0 - 0.3) + (E.m.x > 1.0 ? 64.0 : 0.0);
 	float sc = D.c.x * (0.9 + 0.2 * E.s.w);
 	write_out(li, i, st == DEAD ? 0.0 : sc, E.s.y / dur, fx);
 }

@@ -139,6 +139,42 @@ func _ready() -> void:
 	G.perks = {}
 	check(Stats.text("life", -12.0).begins_with("-12") and Stats.text("dmg", 38.0).begins_with("+38"), "un malus s'écrit avec un seul signe")
 
+	# Flat damage, percentages, and what goes past 100 %
+	G.reset_run([])
+	G.weapons[0].affixes = []
+	G.compute_stats()
+	var alone: float = G.stats.blow
+	G.perks = {lestee = 5}
+	G.compute_stats()
+	var flat: float = G.stats.blow
+	G.perks = {pacte = 2}
+	G.compute_stats()
+	var percent: float = G.stats.blow
+	G.perks = {lestee = 5, pacte = 2}
+	G.compute_stats()
+	check(flat > alone and percent > alone and G.stats.blow > flat + percent - alone, "dégâts fixes et pourcentages se renforcent")
+	var evened := true
+	for type in Weapons.TYPES: # the same flat bonus is worth something to all, and never the double
+		var gain: float = Weapons.flat_share(type) / Weapons.TYPES[type].dmg
+		evened = evened and gain > 0.02 and gain < 0.055
+	check(evened, "les dégâts fixes profitent à toutes les armes")
+	G.wave = 30
+	G.compute_stats()
+	var late: float = G.stats.fixed
+	G.wave = 1
+	G.compute_stats()
+	check(late > G.stats.fixed * 8.0, "les dégâts fixes grandissent avec les vagues")
+	G.perks = {vif = 40, fatal = 1, jumeau = 9}
+	G.compute_stats()
+	check(G.stats.crit == 100.0 and G.stats.echo == 100.0 and G.stats.overcrit == 100.0 and G.stats.critd > 60.0, "au-delà de 100 %, critiques et doubles frappes deviennent des supercritiques")
+	G.weapons.append(Weapons.roll(1, 0.0, 0.0, G.rng, "feu", 0))
+	G.weapons[-1].affixes = []
+	G.equipped = [1, -1]
+	G.perks = {braise = 2}
+	G.compute_stats()
+	check(G.stats.burn == 100.0 and G.stats.burnp == 80.0, "embraser avec un bâton de feu renforce ses flammes")
+	G.perks = {}
+
 	# Gold
 	G.reset_run([])
 	G.gain_kills(100, "arc")

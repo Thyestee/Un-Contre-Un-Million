@@ -1,50 +1,90 @@
 extends Arena
 ## The great city at sunset: streets between tall timbered houses, a cathedral, a covered market.
+## Blocks of every length stand in rows, so that streets never line up twice the same way.
 
-const PITCH := Vector2(30, 34)
-const BLOCK := Vector2(19, 23) # what the houses of a block cover
+const HOUSE := Vector2(9.5, 11.5)
+const KINDS := 10
 const BRICK := Color("94857a")
 
 
 func _build() -> void:
-	_fountain(0, -9)
+	plaza = _rng.randf_range(18.0, 21.0)
+	var a := _rng.randf_range(PI * 1.3, PI * 1.7)
+	_fountain(cos(a) * 9.0, sin(a) * 9.0)
 	var houses := []
-	for i in 6:
-		houses.append(_model(_townhouse.bind(i)))
-	for i in range(-3, 4):
-		for j in range(-3, 4):
-			var c := Vector2(i * PITCH.x, j * PITCH.y)
-			if (i == 0 and j == 0) or (c.abs() + BLOCK / 2.0).length() > 109.0:
+	for i in KINDS:
+		houses.append(_model(_townhouse.bind(i + _rng.randi() % 60)))
+	var special := ["cathedral", "market", "garden", "garden"]
+	var corners := PackedVector2Array()
+	var z := -112.0 + _rng.randf_range(0, 10)
+	while z < 100.0:
+		var deep := 1 if _rng.randf() < 0.22 else 2 # rows of houses back to back
+		var depth := HOUSE.y * deep
+		var x := -112.0 + _rng.randf_range(0, 12)
+		while x < 105.0:
+			var n: int = [1, 2, 2, 3, 3, 4][_rng.randi() % 6]
+			var c := Vector2(x + n * HOUSE.x / 2.0, z + depth / 2.0)
+			var half := Vector2(n * HOUSE.x, depth) / 2.0
+			while n > 0 and not _fits(c, half): # shorter where the square or the ramparts are
+				n -= 1
+				c.x = x + n * HOUSE.x / 2.0
+				half.x = n * HOUSE.x / 2.0
+			if n == 0:
+				x += 3.0
 				continue
-			match Vector2i(i, j):
-				Vector2i(0, -1): _cathedral(c.x, c.y - 3.0)
-				Vector2i(1, 0): _market(c.x, c.y)
-				Vector2i(-1, 1): _garden(c.x, c.y)
-				_:
-					for sx in [-1.0, 1.0]:
-						for sz in [-1.0, 1.0]:
-							_stamp(houses[_rng.randi() % 6], c.x + sx * 4.75, c.y + sz * 5.75, 0.0 if sz > 0 else PI)
-					_wall(c.x, c.y, BLOCK.x / 2 + 0.2, BLOCK.y / 2 + 0.2, 0.0, 12.0)
-	for i in range(-2, 3): # a lamp at every crossing
-		for j in range(-2, 3):
-			var p := Vector2((i + 0.5) * PITCH.x - 4.2, (j + 0.5) * PITCH.y + 4.2)
-			if p.length() < 88.0 and (i + j) % 2 == 0:
-				_lantern(p.x, p.y, 2.36)
-	for s in [[15, 12, -2.3, 0], [-15, 11, 2.3, 1], [-16, -7, 1.2, 3], [16, -8, -1.2, 2]]:
-		_stall(s[0], s[1], s[2], ROOFS[s[3]])
-	for i in 46: # clutter against the walls
-		var p := Vector2(_rng.randf_range(-95, 95), _rng.randf_range(-95, 95))
-		var near := 1e9
-		for k in obstacles.size() / 2:
-			near = minf(near, _distance(k, p.x, p.y).z)
-		if near > 0.6 and near < 1.8 and p.length() < 98.0:
-			if i % 4 == 0:
-				_cart(p.x, p.y)
+			if n == 2 and deep == 2 and not special.is_empty() and c.length() < 78.0:
+				match special.pop_front():
+					"cathedral": _cathedral(c.x, c.y)
+					"market": _market(c.x, c.y)
+					"garden": _garden(c.x, c.y)
 			else:
-				_barrel(p.x, p.y, _rng.randf_range(0.85, 1.2))
+				for i in n:
+					for k in deep:
+						var back := k == 0 and (deep == 2 or _rng.randf() < 0.5)
+						_stamp(houses[_rng.randi() % KINDS], x + (i + 0.5) * HOUSE.x, z + (k + 0.5) * HOUSE.y, PI if back else 0.0)
+				_wall(c.x, c.y, half.x + 0.2, half.y + 0.2, 0.0, 12.0)
+				_leanable(c.x, c.y, half.x + 0.3, half.y + 0.45, 0.0)
+			corners.append_array([c + half + Vector2(2.0, 2.0), c - half - Vector2(2.0, 2.0)])
+			var alley := _rng.randf_range(6.0, 10.5)
+			if n > 1 and _rng.randf() < 0.55: # something hangs over the street
+				var gap := z + depth + 4.5
+				_prop("laundry" if _rng.randf() < 0.6 else "bunting", c.x, gap, PI / 2.0, 1.25)
+			x += n * HOUSE.x + alley
+		z += depth + _rng.randf_range(9.0, 11.5)
+	var lit := 0
+	for p in corners:
+		if lit < 17 and p.length() < 90.0 and _rng.randf() < 0.4 and _free(p, 1.7):
+			lit += 1
+			_lantern(p.x, p.y, _rng.randf() * TAU)
+	var turn := _rng.randf() * TAU
+	for i in 7: # around the square
+		var p := Vector2.from_angle(turn + TAU * i / 7.0) * (plaza - 2.5)
+		if _free(p, 2.6) and p.distance_to(Vector2(0, 4)) > 9.0:
+			if i % 3 == 2:
+				_prop("statue", p.x, p.y, atan2(-p.x, -p.y), 1.2)
+			else:
+				_stall(p.x, p.y, atan2(-p.x, -p.y), ROOFS[i % 4])
+	for i in 26:
+		var p := _anywhere(plaza + 1.0, 98)
+		if _free(p, 2.9):
+			match i % 5:
+				0: _stall(p.x, p.y, PI / 2.0 * (_rng.randi() % 4), ROOFS[_rng.randi() % 4])
+				1: _well(p.x, p.y)
+				2: _tree(p.x, p.y, _rng.randf_range(0.8, 1.1))
+				_: _prop("statue" if i % 2 else "cart", p.x, p.y)
+	_lean(["barrel", "crate", "barrels", "sacks", "crates", "bench", "planter", "pots", "poster", "ivy", "poster", "planter", "bucket", "ladder", "woodpile", "trough", "pots"], 0.36)
+	_sprinkle(["cart", "crates", "hydrant", "barrels", "planter", "signpost", "bale", "grindstone"], 60)
+	_sprinkle(["leaves", "puddle", "pebbles", "leaves", "bucket", "pots", "moss", "cabbages"], 420)
 	_ramparts()
-	_castle(-40, 176, -0.25)
-	_pines(Vector2(-40, 168))
+	var b := _rng.randf() * TAU
+	var hill := Vector2(sin(b), cos(b)) * 180.0
+	_castle(hill.x, hill.y, b)
+	_pines(hill)
+
+
+func _fits(c: Vector2, half: Vector2) -> bool:
+	var near := (c.abs() - half).max(Vector2.ZERO).length()
+	return near > plaza and (c.abs() + half).length() < 108.0
 
 
 ## Four floors at most, each leaning a little further over the street. Faces +Z.
@@ -52,7 +92,7 @@ func _townhouse(kind: int) -> void:
 	var w := 9.5
 	var d := 11.5
 	var floors := 2 + kind % 3
-	var wall: Color = [PLASTER, PLASTER.lerp(Palette.RED, 0.22), PLASTER.lerp(Palette.GOLD, 0.3), PLASTER.lerp(Palette.STEEL, 0.3), PLASTER.lerp(Palette.MOSS, 0.25), Palette.BONE.darkened(0.1)][kind]
+	var wall: Color = [PLASTER, PLASTER.lerp(Palette.RED, 0.22), PLASTER.lerp(Palette.GOLD, 0.3), PLASTER.lerp(Palette.STEEL, 0.3), PLASTER.lerp(Palette.MOSS, 0.25), Palette.BONE.darkened(0.1)][(int(kind / 3.0) + kind) % 6]
 	_kit.matter = MeshKit.MASONRY
 	_kit.box(Vector3(0, 1.6, 0), Vector3(w, 3.8, d), BRICK.darkened(0.05 * (kind % 3)))
 	_kit.matter = 1.0
@@ -205,20 +245,6 @@ func _fountain(x: float, z: float) -> void:
 		_kit.pipe([d * 1.9 + Vector3(0, 2.85, 0), d * 2.3 + Vector3(0, 2.5, 0), d * 2.55 + Vector3(0, 0.95, 0)], [0.05, 0.07, 0.11], Color("7fb4cc"), 7)
 	_kit.glow = false
 	_block(x, z, 4.2, 2.5)
-
-
-func _cart(x: float, z: float) -> void:
-	var yaw := _rng.randf() * TAU
-	_at(x, z, yaw)
-	_kit.box(Vector3(0, 0.85, 0), Vector3(1.3, 0.14, 2.3), WOOD)
-	for s in [-1.0, 1.0]:
-		_kit.box(Vector3(0.62 * s, 1.15, 0), Vector3(0.09, 0.5, 2.3), WOOD_D)
-		_kit.tube(Vector3(0.7 * s, 0.6, 0.2), Vector3(0.84 * s, 0.6, 0.2), 0.6, 0.6, WOOD_D, 18)
-		_kit.tube(Vector3(0.84 * s, 0.6, 0.2), Vector3(0.94 * s, 0.6, 0.2), 0.14, 0.1, Palette.STEEL, 12)
-		_kit.tube(Vector3(0.45 * s, 0.85, 1.1), Vector3(0.45 * s, 0.6, 2.7), 0.05, 0.045, WOOD, 8)
-	for i in 5:
-		_kit.ball(Vector3(-0.35 + 0.35 * (i % 3), 1.1, -0.6 + 0.4 * i), Vector3(0.3, 0.26, 0.36), Color("b99b6b").darkened(0.06 * i), 12, 8)
-	_wall(x, z, 0.85, 1.2, yaw, 1.4)
 
 
 func _ramparts() -> void:

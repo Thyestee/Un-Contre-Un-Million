@@ -46,7 +46,7 @@ var _gold_rest := 0.0
 var _mastery_rest := 0.0
 var _checkpoint := {} # the run as it was when the current wave started
 
-var settings := {sens = 1.0, volume = 0.8, music = 0.5, fov = 100.0, horde = -1, fullscreen = false}
+var settings := {sens = 1.0, volume = 0.8, music = 0.5, fov = 100.0, horde = -1, fullscreen = false, sway = 1.0, blur = 0.7}
 var args := {}
 var persist := true
 var stats := {}
@@ -454,13 +454,18 @@ func compute_stats(slot := 0) -> void:
 		if talents.has(w.type):
 			Talents.add_to(s, w.type, talents[w.type])
 		for a in w.affixes:
-			s[a.id] += a.val
+			s[a.id] += a.val if a.id != "flat" else Weapons.flat_value(w, a.val) / Stats.flat_scale(wave)
 		if w.power != "":
 			s[w.power] += 2.0
 		if Weapons.TYPES[w.type].get("guard", false): # short range means standing in the crowd
 			s.leech += Weapons.GUARD_LEECH
+	_overflow(s, 0 if w.is_empty() else Weapons.TYPES[w.type].element)
+	# Flat damage adds to the weapon, percentages multiply the sum: each makes the other worth more.
+	s.base = 0.0 if w.is_empty() else Weapons.base_damage(w)
+	s.fixed = 0.0 if w.is_empty() else s.flat * Stats.flat_scale(wave) * Weapons.flat_share(w.type)
 	# Souls multiply everything found during the run instead of just adding to it.
 	s.dmg_mult = (1.0 + s.dmg / 100.0) * (1.0 + 0.12 * lvl("force"))
+	s.blow = (s.base + s.fixed) * s.dmg_mult
 	s.max_hp = 100.0 * maxf(1.0 + s.life / 100.0, 0.25) * (1.0 + 0.12 * lvl("coeur"))
 	s.area_mult = 1.0 + s.area / 100.0
 	s.reach_mult = 1.0 + s.reach / 100.0
@@ -472,6 +477,25 @@ func compute_stats(slot := 0) -> void:
 	if not w.is_empty() and Weapons.TYPES[w.type].get("guard", false):
 		s.taken_mult *= Weapons.GUARD
 	stats = s
+
+
+## Nothing is lost past 100 %: chances of extra blows turn into supercritical hits, and elements a
+## weapon already carries make that element stronger.
+static func _overflow(s: Dictionary, element: int) -> void:
+	if element & Weapons.FIRE:
+		s.burn += 100.0
+	if element & Weapons.COLD:
+		s.frost += 100.0
+	s.burnp += maxf(s.burn - 100.0, 0.0)
+	s.burn = minf(s.burn, 100.0)
+	s.vsfrost += maxf(s.frost - 100.0, 0.0) * 0.5
+	s.frost = minf(s.frost, 100.0)
+	for key in ["crit", "echo", "shock", "boom"]:
+		s.overcrit += maxf(s[key] - 100.0, 0.0)
+		s[key] = minf(s[key], 100.0)
+	s.critd += maxf(s.overcrit - 100.0, 0.0)
+	s.overcrit = minf(s.overcrit, 100.0)
+	s.exec = minf(s.exec, 50.0)
 
 
 # --- Saving --------------------------------------------------------------------

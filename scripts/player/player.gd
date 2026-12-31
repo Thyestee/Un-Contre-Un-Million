@@ -4,9 +4,10 @@ extends Node3D
 
 signal died
 
-const SPEED := 7.2
-const GRAVITY := 22.0
-const JUMP := 8.2
+const SPEED := 5.3
+const DASH := 19.0
+const GRAVITY := 20.0
+const JUMP := 7.0
 const HEIGHT := 1.65
 const HURT_PAUSE := 0.6
 
@@ -53,10 +54,17 @@ var _shown := {}
 var still := 0.0 # seconds without moving
 var _run := 0.0 # metres covered since the last spark of the "Dynamo"
 var _spirits := 0 # kills waiting to become a wisp
+var _blur := MotionBlur.new()
+var _gait := 0.0 # 0 standing, 1 at full speed
+var _lean := Vector2.ZERO # the body leans into its movement
+var _foot := 0
 
 
 func _ready() -> void:
 	add_child(cam)
+	var chain := Compositor.new()
+	chain.compositor_effects = [_blur]
+	cam.compositor = chain
 	cam.near = 0.05
 	cam.far = 420.0
 	cam.current = true
@@ -175,11 +183,7 @@ func _move(delta: float) -> void:
 	dashes = minf(dashes + delta / (2.2 * G.stats.cdr_mult), G.stats.dash)
 	if in_dash and dashes >= 1.0 and dash_time <= 0.0:
 		dashes -= 1.0
-		dash(dir if dir.length() > 0.1 else flat_forward(), 0.2)
-		if G.stats.dashburst > 0:
-			arsenal.dash_blast(G.stats.dashburst / 100.0)
-		if G.stats.emberstep > 0:
-			arsenal.ember_step(G.stats.emberstep / 100.0)
+		dash(dir if dir.length() > 0.1 else flat_forward(), 0.27)
 	if grounded:
 		air_jumps = int(G.stats.jump)
 	if in_jump and (grounded or air_jumps > 0):
@@ -194,11 +198,11 @@ func _move(delta: float) -> void:
 	var want := dir * speed
 	if dash_time > 0.0:
 		dash_time -= delta
-		want = dash_dir * 27.0
+		want = dash_dir * DASH
 		vel.x = want.x
 		vel.z = want.z
 	else:
-		var grip := 14.0 if grounded else 5.0
+		var grip := 9.0 if grounded else 3.5
 		vel.x = lerpf(vel.x, want.x, minf(grip * delta, 1.0))
 		vel.z = lerpf(vel.z, want.z, minf(grip * delta, 1.0))
 	vel.y -= GRAVITY * delta
@@ -220,11 +224,16 @@ func _move(delta: float) -> void:
 	still = still + delta if pace < 1.0 and dash_time <= 0.0 else 0.0
 	if G.stats.spark > 0:
 		_run += pace * delta * G.stats.spark
-		if _run > 15.0:
+		if _run > 12.0:
 			_run = 0.0
 			arsenal.discharge()
 	if grounded:
-		bob += Vector2(vel.x, vel.z).length() * delta * 1.35
+		bob += pace * delta * 1.45 if dash_time <= 0.0 else 0.0
+		var foot := int(bob / PI)
+		if foot != _foot:
+			_foot = foot
+			if pace > 1.5:
+				Sfx.play("step", randf_range(0.85, 1.15), -13.0)
 
 
 ## Moving at full speed.
@@ -232,17 +241,22 @@ func running() -> bool:
 	return dash_time > 0.0 or Vector2(vel.x, vel.z).length() > SPEED * 0.85
 
 
+## Also the "Charge" of the spear: whatever a dash sets off, a charge does too.
 func dash(dir: Vector3, time: float) -> void:
 	dash_dir = dir.normalized()
 	dash_time = time
 	invincible = maxf(invincible, time + 0.12)
 	Sfx.play("dash", 1.0, -3.0)
+	if G.stats.dashburst > 0:
+		arsenal.dash_blast(G.stats.dashburst / 100.0)
+	if G.stats.emberstep > 0:
+		arsenal.ember_step(G.stats.emberstep / 100.0)
 
 
 func hurt(damage: float, flags: int, knock: Vector2) -> void:
 	if not alive:
 		return
-	if flags & 8: # inhaled by a Glouton: a steady pull, not a hit
+	if flags & 8 and G.stats.unmoved <= 0: # inhaled by a Glouton: a steady pull, not a hit
 		push += Vector3(knock.x, 0, knock.y).limit_length(3.0)
 	if damage <= 0.0 or invincible > 0.0:
 		return
@@ -328,9 +342,19 @@ func _animate(delta: float) -> void:
 		_jolt_v += (-_jolt * 1900.0 - _jolt_v * 26.0) * dt
 		_jolt += _jolt_v * dt
 	cam.position = Vector3(0, HEIGHT if alive else lerpf(cam.position.y, 0.35, minf(delta * 4.0, 1.0)), 0)
-	cam.position.y += sin(bob * 2.0) * 0.03 + clampf(_dive, -0.3, 0.1)
+	# The head follows the steps, and leans into turns and starts. The aim itself never moves.
+	var sway: float = G.settings.sway
+	var side := flat_forward().cross(Vector3.UP)
+	var local := Vector2(vel.dot(side), vel.dot(flat_forward())) / SPEED
+	_gait = lerpf(_gait, clampf(local.length(), 0.0, 1.2) if grounded and alive and dash_time <= 0.0 else 0.0, minf(delta * 7.0, 1.0))
+	_lean = _lean.lerp(local.limit_length(2.2), minf(delta * 6.0, 1.0))
+	cam.position.y += clampf(_dive, -0.3, 0.1) * lerpf(0.4, 1.0, sway)
+	cam.position.y += (0.022 - absf(sin(bob)) * 0.055) * _gait * sway + sin(Time.get_ticks_msec() * 0.0017) * 0.006 * sway
+	cam.position += side * cos(bob) * 0.03 * _gait * sway
 	var px := deg_to_rad(cam.fov) / 1600.0
-	cam.rotation = Vector3(pitch + _jolt.y * px, yaw + _jolt.x * px, 0.0 if alive else 0.5)
-	cam.fov = lerpf(cam.fov, G.settings.fov + (8.0 if dash_time > 0.0 else 0.0), minf(delta * 12.0, 1.0))
+	var roll := (cos(bob) * 0.0045 * _gait - _lean.x * 0.014) * sway
+	cam.rotation = Vector3(pitch + _jolt.y * px, yaw + _jolt.x * px, roll if alive else 0.5)
+	cam.fov = lerpf(cam.fov, G.settings.fov + ((6.0 if dash_time > 0.0 else 0.0) + clampf(_lean.y, 0.0, 1.0) * 1.5) * sway, minf(delta * 9.0, 1.0))
+	_blur.follow(cam, G.settings.blur * (1.8 if dash_time > 0.0 else 1.0) if active or bot else 0.0, delta)
 	view.visible = alive and (active or bot)
 	view.update(delta, arsenal.aiming)

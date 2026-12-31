@@ -69,12 +69,6 @@ const SWINGS := {
 			[0.4, Vector3(0.17, -0.2, -0.68), Vector3(-0.02, 0.5, -0.86), Vector3(1, 0, 0)],
 			[0.58, Vector3(0.21, -0.23, -0.66), Vector3(0.08, 0.42, -0.9), Vector3(1, 0, 0)]],
 	],
-	zap = [ # lightning: a flick of the wrist
-		[
-			[0.22, Vector3(0.27, -0.19, -0.5), Vector3(0.1, 0.97, 0.1), Vector3(1, 0, 0)],
-			[0.4, Vector3(0.17, -0.2, -0.64), Vector3(-0.14, 0.72, -0.68), Vector3(1, 0, 0)],
-			[0.52, Vector3(0.19, -0.18, -0.6), Vector3(-0.12, 0.84, -0.5), Vector3(1, 0, 0)]],
-	],
 	invoke = [ # raised to the sky, then brought down on them
 		[
 			[0.24, Vector3(0.2, 0.06, -0.52), Vector3(-0.1, 0.99, 0.08), Vector3(1, 0, 0)],
@@ -89,12 +83,14 @@ const SWINGS := {
 	],
 	shoot = [[]],
 }
-const ANIMS := {epee = "slash", hache = "chop", marteau = "smash", lance = "thrust", arc = "shoot", arbalete = "shoot", feu = "cast", givre = "cast", foudre = "zap"}
+const ANIMS := {epee = "slash", hache = "chop", marteau = "smash", lance = "thrust", arc = "shoot", arbalete = "shoot", feu = "cast", givre = "cast", foudre = "cast"}
 ## Where shots leave the weapon.
 const SPECIALS := {marteau = "smash", feu = "invoke", givre = "plant", foudre = "invoke"}
 const MUZZLE := {arc = Vector3(0, 0, -0.2), arbalete = Vector3(0, 0.05, -0.45), feu = Vector3(0, 0.62, 0), givre = Vector3(0, 0.62, 0), foudre = Vector3(0, 0.61, 0)}
-## The staff of frost breathes: held out for as long as the button is.
+## The staffs of frost and lightning stream: held out for as long as the button is.
 const STREAM := [Vector3(0.15, -0.2, -0.62), Vector3(-0.1, 0.44, -0.89), Vector3(1, 0, 0)]
+## Lower and further right for lightning: the ray must be seen leaving the staff.
+const STREAM_RAY := [Vector3(0.33, -0.3, -0.5), Vector3(-0.1, 0.3, -0.95), Vector3(1, 0, 0)]
 ## Raised and ready while a technique is being placed on the ground.
 const AIM := [Vector3(0.2, -0.16, -0.56), Vector3(-0.22, 0.72, -0.66), Vector3(1, 0, 0)]
 
@@ -227,10 +223,11 @@ func update(delta: float, aiming: bool) -> void:
 	_raise = minf(_raise + delta / 0.28, 1.0)
 	_aim = move_toward(_aim, 1.0 if aiming else 0.0, delta * 7.0)
 	var pose := _pose_at(_t)
-	_stream = move_toward(_stream, 1.0 if _type == "givre" and not _special and _clock < 0.32 else 0.0, delta * 6.0)
-	if _type == "givre" and not _special:
+	_stream = move_toward(_stream, 1.0 if _type in ["givre", "foudre"] and not _special and _clock < 0.32 else 0.0, delta * 6.0)
+	if _type in ["givre", "foudre"] and not _special:
 		var shake := Vector3(randf() - 0.5, randf() - 0.5, 0) * 0.004 * _stream
-		pose = _blend(Transform3D(_basis(REST.feu[1], REST.feu[2]), REST.feu[0]), Transform3D(_basis(STREAM[1], STREAM[2]), STREAM[0] + shake), smoothstep(0.0, 1.0, _stream))
+		var held := STREAM_RAY if _type == "foudre" else STREAM
+		pose = _blend(Transform3D(_basis(REST.feu[1], REST.feu[2]), REST.feu[0]), Transform3D(_basis(held[1], held[2]), held[0] + shake), smoothstep(0.0, 1.0, _stream))
 	if _aim > 0.0 and _type != "arc":
 		pose = _blend(pose, Transform3D(_basis(AIM[1], AIM[2]), AIM[0] + Vector3(0, sin(_clock * 5.0) * 0.006, 0)), smoothstep(0.0, 1.0, _aim))
 

@@ -5,6 +5,7 @@ class_name Relics
 const LIST := {
 	pain = {name = "Miche de pain noir", q = 0, icon = "🍞", stats = {life = 12}},
 	pierre = {name = "Pierre à aiguiser", q = 0, icon = "🪨", stats = {dmg = 10}},
+	clou = {name = "Clous de fer", q = 0, icon = "🔩", stats = {flat = 3}},
 	gants = {name = "Gants d'écuyer", q = 0, icon = "🧤", stats = {speed = 7}},
 	bottes = {name = "Bottes de messager", q = 0, icon = "🥾", stats = {move = 6}, max = 8},
 	maille = {name = "Cotte de mailles", q = 0, icon = "🛡", stats = {armor = 10}},
@@ -16,10 +17,12 @@ const LIST := {
 	plume = {name = "Plume de griffon", q = 1, icon = "🪶", stats = {jump = 1}, max = 2},
 	torche = {name = "Torche éternelle", q = 1, icon = "🔥", stats = {burn = 18}},
 	bourreau = {name = "Capuche du bourreau", q = 2, icon = "🪓", stats = {critd = 45}},
+	enclume = {name = "Enclume de poche", q = 2, icon = "⚒", stats = {flat = 7}},
 	os = {name = "Os explosif", q = 2, icon = "💥", stats = {boom = 9}},
 	miroir = {name = "Miroir jumeau", q = 2, icon = "🪞", stats = {echo = 12}},
 	bouteille = {name = "Éclair en bouteille", q = 2, icon = "⚡", stats = {shock = 12}},
 	cape = {name = "Cape d'ombre", q = 2, icon = "🧥", stats = {dash = 1}, max = 3},
+	oracle = {name = "Troisième œil", q = 3, icon = "🧿", stats = {overcrit = 8, crit = 8}, max = 3},
 	lames = {name = "Lames dansantes", q = 3, icon = "⚔", stats = {orbit = 1}, max = 6},
 	couronne = {name = "Couronne d'épines", q = 3, icon = "👑", stats = {nova = 1}, max = 6},
 	orage = {name = "Cœur d'orage", q = 3, icon = "🌩", stats = {storm = 1}, max = 6},
@@ -41,6 +44,7 @@ const BRANCHES := {
 # stats: given per level. The others are read where they matter, with G.lvl().
 const SOULS := {
 	force = {branch = "puissance", name = "Force des anciens", icon = "💪", max = 50, base = 1, grow = 1.0, text = "+12 % dégâts, multipliés avec tout le reste"},
+	trempe = {branch = "puissance", name = "Trempe des aïeux", icon = "⚒", max = 30, base = 1, grow = 1.0, text = "Dégâts fixes ajoutés à chaque coup avant les bonus en % (ils grandissent avec les vagues)", stats = {flat = 1.5}},
 	souffle = {branch = "puissance", name = "Souffle de tempête", icon = "💨", max = 15, base = 2, grow = 1.5, text = "+4 % vitesse d'attaque et de déplacement", stats = {speed = 4, move = 4}},
 	ampleur = {branch = "puissance", name = "Ampleur", icon = "🌀", max = 20, base = 2, grow = 1.5, text = "+6 % taille des attaques", stats = {area = 6}},
 	maitre = {branch = "puissance", name = "Œil du maître", icon = "🎯", max = 15, base = 2, grow = 1.5, text = "+2 % chances de critique, +8 % dégâts critiques", stats = {crit = 2, critd = 8}},
@@ -75,6 +79,7 @@ const SOULS := {
 ## the number of waves finished. "chance" is luck in every chest, the others are keys of Stats.
 const BLESSINGS := {
 	dmg = {name = "Bénédiction de la guerre", icon = "⚔", per = 0.6},
+	flat = {name = "Bénédiction de la forge", icon = "⚒", per = 0.15},
 	life = {name = "Bénédiction du chêne", icon = "🌳", per = 0.6},
 	armor = {name = "Bénédiction du rempart", icon = "🏰", per = 0.4},
 	speed = {name = "Bénédiction du vent", icon = "💨", per = 0.2},
