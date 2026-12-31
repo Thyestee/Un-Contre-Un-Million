@@ -323,6 +323,19 @@ func frost(from: Vector3, dir: Vector3, reach: float) -> void:
 	halo(from + dir * 0.3, 0.45, C_COLD[2], 0.2, 0.2, 2.0)
 
 
+## A gust of a snowstorm turning around `p`.
+func snow(p: Vector3, r: float) -> void:
+	for i in 7:
+		var a := randf() * TAU
+		var o := Vector3(cos(a), 0, sin(a))
+		var far := r * sqrt(randf_range(0.08, 1.0))
+		_bit(1, p + o * far + Vector3(0, randf_range(0.2, 2.6), 0), o.cross(Vector3.UP) * randf_range(6.0, 11.0) - o * 1.5, randf_range(0.45, 0.7), randf_range(0.7, 1.3), Color(Palette.CYAN.lightened(randf_range(0.5, 0.95)), 0.5))
+	for i in 12:
+		var a := randf() * TAU
+		var o := Vector3(cos(a), 0, sin(a))
+		_bit(0, p + o * r * sqrt(randf()) + Vector3(0, randf_range(0.6, 4.5), 0), o.cross(Vector3.UP) * randf_range(9.0, 15.0) + Vector3(0, -3.0, 0), 0.4, randf_range(0.03, 0.05), Color.WHITE)
+
+
 ## Embers thrown up by a big fire.
 func embers(p: Vector3, r: float) -> void:
 	for i in 34:

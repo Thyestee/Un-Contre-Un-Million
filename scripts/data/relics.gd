@@ -18,6 +18,7 @@ const LIST := {
 	torche = {name = "Torche éternelle", q = 1, icon = "🔥", stats = {burn = 18}},
 	bourreau = {name = "Capuche du bourreau", q = 2, icon = "🪓", stats = {critd = 45}},
 	enclume = {name = "Enclume de poche", q = 2, icon = "⚒", stats = {flat = 7}},
+	patte = {name = "Patte de lapin", q = 1, icon = "🐇", stats = {chance = 10}, max = 8},
 	os = {name = "Os explosif", q = 2, icon = "💥", stats = {boom = 9}},
 	miroir = {name = "Miroir jumeau", q = 2, icon = "🪞", stats = {echo = 12}},
 	bouteille = {name = "Éclair en bouteille", q = 2, icon = "⚡", stats = {shock = 12}},
@@ -63,10 +64,11 @@ const SOULS := {
 	etal = {branch = "fortune", name = "Étal garni", icon = "🧺", max = 3, base = 4, grow = 5.0, text = "+1 objet proposé par le marchand à chaque vague"},
 
 	destin = {branch = "destin", name = "Œil du destin", icon = "🎲", max = 30, base = 1, grow = 1.0, text = "Tous les coffres : +4 % de chance d'une qualité supérieure, multipliés par la chance du coffre"},
+	etoile = {branch = "destin", name = "Bonne étoile", icon = "🌟", max = 25, base = 1, grow = 1.0, text = "+5 % de chance : les perks proposés sont plus souvent rares, légendaires ou uniques", stats = {chance = 5}},
 	facettes = {branch = "destin", name = "Seconde facette", icon = "💎", max = 10, base = 3, grow = 2.0, text = "Les affixes des armes sortent plus près de leur maximum, voire au-delà (+6 %)"},
-	lignee = {branch = "destin", name = "Arme de lignée", icon = "🗡", max = 4, base = 5, grow = 12.0, text = "L'épée de départ gagne une qualité et trois niveaux"},
+	lignee = {branch = "destin", name = "Arme de lignée", icon = "🗡", max = 4, base = 5, grow = 12.0, text = "L'épée de départ gagne une qualité et trois niveaux (au plus 4 de plus que la vague)"},
 	heritage = {branch = "destin", name = "Héritage", icon = "🎁", max = 5, base = 5, grow = 6.0, text = "Commencez avec une relique au hasard de plus"},
-	coffre = {branch = "destin", name = "Coffre ancestral", icon = "🗝", max = 3, base = 8, grow = 12.0, text = "Gardez une arme de plus à travers le prestige"},
+	coffre = {branch = "destin", name = "Coffre ancestral", icon = "🗝", max = 3, base = 8, grow = 12.0, text = "Gardez une arme de plus à travers le prestige. Son niveau revient avec les vagues (au plus 4 de plus)"},
 
 	memoire = {branch = "savoir", name = "Mémoire des vies", icon = "📖", max = 20, base = 1, grow = 1.0, text = "+6 % expérience", stats = {xp = 6}},
 	veteran = {branch = "savoir", name = "Vétéran", icon = "🎖", max = 5, base = 6, grow = 8.0, text = "Commencez avec un perk de plus à choisir"},
@@ -76,7 +78,7 @@ const SOULS := {
 }
 
 ## One of three is offered at every prestige. Permanent and without limit: `per` is multiplied by
-## the number of waves finished. "chance" is luck in every chest, the others are keys of Stats.
+## the number of waves finished. "chance" is also luck in every chest.
 const BLESSINGS := {
 	dmg = {name = "Bénédiction de la guerre", icon = "⚔", per = 0.6},
 	flat = {name = "Bénédiction de la forge", icon = "⚒", per = 0.15},
@@ -107,7 +109,7 @@ const MILESTONES := [
 
 
 static func blessing_text(id: String, value: float) -> String:
-	return "+%s %% de chance dans tous les coffres" % ("%.1f" % value).trim_suffix(".0").replace(".", ",") if id == "chance" else Stats.text(id, value)
+	return "+%s %% de chance (perks et coffres)" % ("%.1f" % value).trim_suffix(".0").replace(".", ",") if id == "chance" else Stats.text(id, value)
 
 
 static func soul_cost(id: String, level: int) -> int:

@@ -107,6 +107,60 @@ static func _haft(from: float, to: float, r: float) -> void:
 	k.matter = 1.0
 
 
+## The short handle of a one-handed weapon: a belly in the palm, a hooked end that cannot slip.
+static func _handle(top: float, r: float) -> void:
+	k.matter = MeshKit.WOOD
+	k.pipe([Vector3(0.016, -0.125, 0), Vector3(0.001, -0.085, 0), Vector3(-0.003, 0.0, 0), Vector3(0.006, top * 0.5, 0), Vector3(0, top, 0)], [r * 1.35, r * 1.02, r * 1.12, r * 0.9, r * 1.05], WOOD, 14)
+	k.matter = 1.0
+	_wrap(-0.06, 0.06, r * 1.22)
+
+
+## A hatchet: a small bearded blade, a flat poll behind it.
+static func _hatchet(q: int) -> void:
+	const Y := 0.31
+	_handle(0.35, 0.0135)
+	_collar(0.225, 0.0165, 0.022)
+	k.metal = true
+	k.box(Vector3(-0.004, Y, 0), Vector3(0.046, 0.062, 0.036), DARK, Basis.IDENTITY, 0.005)
+	k.box(Vector3(-0.036, Y, 0), Vector3(0.026, 0.046, 0.034), STEEL, Basis.IDENTITY, 0.006)
+	var beard := 0.082 + q * 0.006
+	var pts := PackedVector2Array()
+	for p in [[0.014, -0.026], [0.045, -0.032], [0.066, -0.052], [0.082, -beard], [0.108, -beard * 0.86], [0.124, -0.036], [0.128, 0.004], [0.121, 0.038], [0.106, 0.064], [0.074, 0.04], [0.045, 0.029], [0.014, 0.027]]:
+		pts.append(Vector2(p[0], p[1] + Y))
+	k.plate(pts, 0.018, STEEL, Transform3D.IDENTITY, EDGE, 0.015)
+	if q >= 3: # a crest over the socket
+		k.tube(Vector3(-0.004, Y + 0.028, 0), Vector3(0.016, Y + 0.075, 0), 0.011, 0.0, GOLD, 10)
+	k.metal = false
+	if q > 0:
+		k.glow = true
+		k.pipe([Vector3(0.076, Y - 0.045, 0), Vector3(0.09, Y - 0.004, 0), Vector3(0.08, Y + 0.028, 0)], [0.0035, 0.0105, 0.0035], GLOW, 8)
+		k.glow = false
+	_gem(Vector3(0, Y, 0.0185), 0.009)
+
+
+## A small war hammer: a stubby round face, a tapered peen behind it.
+static func _mallet(q: int) -> void:
+	const Y := 0.31
+	_handle(0.34, 0.0145)
+	_collar(0.235, 0.0175, 0.024)
+	k.metal = true
+	k.box(Vector3(0, Y, 0), Vector3(0.062, 0.062, 0.056), DARK, Basis.IDENTITY, 0.008)
+	k.lathe(Vector3(0.028, Y, 0), Vector3.RIGHT, PackedVector2Array([Vector2(0.024, 0), Vector2(0.024, 0.014), Vector2(0.036, 0.026), Vector2(0.038, 0.048), Vector2(0.032, 0.056), Vector2(0.0, 0.06)]), STEEL, 16)
+	k.lathe(Vector3(0.05, Y, 0), Vector3.RIGHT, PackedVector2Array([Vector2(0.0375, 0), Vector2(0.041, 0.004), Vector2(0.041, 0.01), Vector2(0.0375, 0.014)]), GOLD, 16)
+	k.tube(Vector3(-0.026, Y, 0), Vector3(-0.092 - q * 0.004, Y - 0.012, 0), 0.027, 0.006, STEEL, 8)
+	k.lathe(Vector3(0, Y + 0.03, 0), Vector3.UP, PackedVector2Array([Vector2(0.017, 0), Vector2(0.017, 0.007), Vector2(0.01, 0.013), Vector2(0.0, 0.016 + q * 0.004)]), GOLD, 12)
+	k.metal = false
+	if q > 0:
+		k.glow = true
+		for z in [-1.0, 1.0]:
+			k.box(Vector3(0, Y, 0.0285 * z), Vector3(0.008, 0.04, 0.004), GLOW, Basis.IDENTITY, 0.001)
+			k.box(Vector3(0, Y, 0.0285 * z), Vector3(0.026, 0.007, 0.004), GLOW, Basis.IDENTITY, 0.001)
+		k.glow = false
+	else:
+		_gem(Vector3(0, Y, 0.0285), 0.009)
+
+
+## The single blade is on the side of +x, the one that Gestures turns towards the enemy.
 static func _axe(q: int) -> void:
 	_haft(-0.36, 0.7, 0.0165)
 	_wrap(-0.2, -0.06, 0.0185)
@@ -117,7 +171,7 @@ static func _axe(q: int) -> void:
 	k.box(Vector3(0, 0.6, 0), Vector3(0.062, 0.11, 0.05), DARK)
 	k.lathe(Vector3(0, 0.66, 0), Vector3.UP, PackedVector2Array([Vector2(0.026, 0), Vector2(0.022, 0.03), Vector2(0.0, 0.11)]), STEEL, 14)
 	var two := q >= 3
-	for s in [-1.0, 1.0] if two else [-1.0]:
+	for s in [-1.0, 1.0] if two else [1.0]:
 		var pts := PackedVector2Array()
 		for p in [[0.025, -0.045], [0.09, -0.058], [0.15, -0.105], [0.19, -0.155], [0.222, -0.09], [0.236, 0.0], [0.222, 0.09], [0.19, 0.155], [0.15, 0.105], [0.09, 0.058], [0.025, 0.045]]:
 			pts.append(Vector2(p[0] * s, p[1] + 0.6))
@@ -128,7 +182,7 @@ static func _axe(q: int) -> void:
 		k.glow = false
 		k.metal = true
 	if not two:
-		k.tube(Vector3(0.025, 0.6, 0), Vector3(0.12, 0.585, 0), 0.022, 0.0, STEEL, 12)
+		k.tube(Vector3(-0.025, 0.6, 0), Vector3(-0.12, 0.585, 0), 0.022, 0.0, STEEL, 12)
 	k.metal = false
 	_gem(Vector3(0, 0.6, 0.0255), 0.0125)
 
@@ -174,15 +228,16 @@ static func _spear(q: int) -> void:
 	_gem(Vector3(0, 1.255, 0.009), 0.0095, false)
 
 
-static func build(w: Dictionary) -> MeshInstance3D:
+## In a pair, axes and hammers are hatchets and small hammers, made for one hand.
+static func build(w: Dictionary, paired := false) -> MeshInstance3D:
 	k = MeshKit.new()
 	_moving = []
 	_trim = TRIMS[w.q]
 	var q: int = w.q
 	match w.type:
 		"epee": _sword(q)
-		"hache": _axe(q)
-		"marteau": _hammer(q)
+		"hache": _hatchet(q) if paired else _axe(q)
+		"marteau": _mallet(q) if paired else _hammer(q)
 		"lance": _spear(q)
 		"arc": _bow(q)
 		"arbalete": _crossbow(q)

@@ -7,6 +7,8 @@ const Gloves := preload("gloves.gd")
 const Scenery := preload("scenery.gd")
 
 
+const FAR := 1000 # triangles of the models seen from afar
+
 func _init() -> void:
 	var want := OS.get_cmdline_user_args()
 	if want.is_empty(): # one process per model: GDScript threads mostly wait for each other
@@ -46,7 +48,7 @@ func _enemy(id: int) -> void:
 	var mesh := kit.commit(true)
 	mesh.set_meta("joints", c.joints)
 	ResourceSaver.save(mesh, "res://models/enemy_%02d.res" % id, ResourceSaver.FLAG_COMPRESS)
-	kit.simplify(850)
+	preload("res://tools/sculpt/thin.gd").run(kit, FAR, Bestiary.LIST[id].height)
 	@warning_ignore("integer_division")
 	print("%s : %d puis %d triangles, %.1f s" % [Bestiary.full_name(id), tris, kit.idx.size() / 3, (Time.get_ticks_msec() - t) / 1000.0])
 	ResourceSaver.save(kit.commit(true), "res://models/enemy_%02d_far.res" % id, ResourceSaver.FLAG_COMPRESS)

@@ -42,18 +42,25 @@ func fight(span: float, technique := true, tweak := {}) -> float:
 		main.player.pitch = -atan2(0.6, maxf(main.horde.near_dist, 0.8))
 		main.arsenal.attack()
 		if technique:
-			main.arsenal.special()
+			for i in 2:
+				main.arsenal.special(i)
 		await get_tree().process_frame
 		t += get_process_delta_time()
 	return _sum / t
 
 
 func arm(type: String) -> void:
-	var w := Weapons.roll(20, 0.0, 0.0, G.rng, type, 0)
+	var w := Weapons.roll(20, 0.0, 0.0, G.rng, type if type != Talents.PAIR else "hache", 0)
 	w.affixes = []
 	w.roll = 1.0
 	G.weapons = [w]
 	G.equipped = [0, -1]
+	G.offhand = -1
+	if type == Talents.PAIR:
+		G.weapons = [w, w.duplicate(true)]
+		G.weapons[0].type = "hache"
+		G.weapons[1].type = "epee"
+		G.offhand = 1
 	G.perks = {}
 	G.talents = {}
 	G.relics = {}
@@ -101,7 +108,7 @@ func _ready() -> void:
 	check(absf(_sum / _hits[2] / due - 1.0) < 0.06, "un supercritique applique deux fois les dégâts critiques")
 
 	await crowd(400)
-	for type in Weapons.TYPES:
+	for type in Talents.TREES:
 		if G.args.has("type") and G.args.type != type:
 			continue
 		arm(type)
@@ -111,7 +118,7 @@ func _ready() -> void:
 		for b in 3:
 			arm(type)
 			G.talents = {type: Talents.blank()}
-			for n in 5:
+			for n in Talents.NODES:
 				G.talents[type][b][n] = Talents.TREES[type][b].nodes[n][1]
 			G.compute_stats()
 			var x: float = await fight(SPAN) / bare
@@ -121,17 +128,18 @@ func _ready() -> void:
 			arm(type)
 			for id in Perks.LIST:
 				if Perks.LIST[id].theme == theme:
-					G.perks[id] = maxi(1, mini(3, Perks.LIST[id].get("max", 3)))
+					Perks.add(G.perks, id, 0, maxi(1, mini(3, Perks.LIST[id].get("max", 3))))
 			G.compute_stats()
 			var x: float = await fight(SPAN) / bare
 			ok = ok and x > 0.7
 			line.append("%s ×%.1f" % [Perks.THEMES[theme].name, x])
 		for id in Perks.LIST: # everything at once
-			G.perks[id] = maxi(1, mini(4, Perks.LIST[id].get("max", 4)))
+			G.perks.erase(id)
+			Perks.add(G.perks, id, 0, maxi(1, mini(4, Perks.LIST[id].get("max", 4))))
 		G.compute_stats()
 		var all: float = await fight(SPAN) / bare
 		ok = ok and all > 3.0 and is_finite(all)
-		check(ok, "%s : %s, tout ×%.0f" % [Weapons.TYPES[type].name, ", ".join(line), all])
+		check(ok, "%s : %s, tout ×%.0f" % [Talents.label(type), ", ".join(line), all])
 	check(_log.count == 0, "aucune erreur pendant les combats")
 	print("%s" % ("Tout est bon." if _failed == 0 else "%d échec(s)." % _failed))
 	OS.remove_logger(_log)

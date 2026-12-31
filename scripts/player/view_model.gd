@@ -1,6 +1,6 @@
 class_name ViewModel
 extends Node3D
-## The hero's hands. The weapon follows keyframes; the hands hold it where WeaponModels says, and
+## The hero's hands. Melee weapons follow the paths of Gestures, the others keyframes; the hands hold it where WeaponModels says, and
 ## the forearms are aimed from the wrists at elbows placed by simple inverse kinematics.
 
 # A key: [moment 0..1, hand position, direction of the weapon, direction of its cutting edge].
@@ -8,57 +8,19 @@ extends Node3D
 const HIT := 0.4
 const REST := {
 	epee = [Vector3(0.27, -0.27, -0.56), Vector3(-0.2, 0.86, -0.42), Vector3(-0.75, 0.05, -0.6)],
-	hache = [Vector3(0.13, -0.2, -0.58), Vector3(0.42, 0.78, -0.42), Vector3(-0.8, 0.3, -0.5)],
+	hache = [Vector3(0.14, -0.21, -0.56), Vector3(0.36, 0.8, -0.46), Vector3(-0.8, 0.1, -0.6)],
 	marteau = [Vector3(0.13, -0.2, -0.58), Vector3(0.45, 0.76, -0.4), Vector3(-0.8, 0.3, -0.5)],
 	lance = [Vector3(0.24, -0.27, -0.36), Vector3(-0.13, 0.1, -0.98), Vector3(0, -1, 0)],
 	arc = [Vector3(0.1, -0.115, -0.58), Vector3(0.4, 0.915, 0.0), Vector3(0.915, -0.4, 0)],
 	arbalete = [Vector3(0.13, -0.165, -0.43), Vector3(0.05, 1, 0.03), Vector3(1, -0.05, 0.05)],
 	feu = [Vector3(0.26, -0.31, -0.53), Vector3(-0.14, 0.93, -0.33), Vector3(1, 0, 0)],
 }
+## A weapon in each hand: held low and apart, the second one further back.
+const PAIRED := [
+	[Vector3(0.3, -0.27, -0.55), Vector3(0.14, 0.72, -0.68), Vector3(-0.75, -0.1, -0.65)],
+	[Vector3(0.31, -0.32, -0.47), Vector3(0.24, 0.6, -0.76), Vector3(-0.72, -0.1, -0.7)],
+]
 const SWINGS := {
-	slash = [
-		[ # right to left
-			[0.2, Vector3(0.42, -0.06, -0.4), Vector3(0.72, 0.66, 0.2), Vector3(-0.6, 0.5, -0.6)],
-			[0.33, Vector3(0.26, -0.12, -0.58), Vector3(0.72, 0.3, -0.62), Vector3(-0.65, 0.1, -0.75)],
-			[0.42, Vector3(0.05, -0.18, -0.66), Vector3(0.02, 0.1, -1), Vector3(-1, -0.2, 0)],
-			[0.52, Vector3(-0.22, -0.26, -0.56), Vector3(-0.82, -0.12, -0.55), Vector3(-0.5, -0.2, 0.84)],
-			[0.66, Vector3(-0.3, -0.24, -0.5), Vector3(-0.92, -0.05, -0.36), Vector3(-0.35, -0.2, 0.9)]],
-		[ # and back
-			[0.2, Vector3(-0.28, -0.12, -0.42), Vector3(-0.9, 0.4, 0.15), Vector3(0.3, 0.3, -0.9)],
-			[0.33, Vector3(-0.12, -0.16, -0.58), Vector3(-0.72, 0.22, -0.65), Vector3(0.7, 0.05, -0.7)],
-			[0.42, Vector3(0.07, -0.2, -0.66), Vector3(0.0, 0.06, -1), Vector3(1, -0.1, 0)],
-			[0.52, Vector3(0.32, -0.25, -0.54), Vector3(0.82, -0.05, -0.55), Vector3(0.5, -0.1, 0.84)],
-			[0.66, Vector3(0.4, -0.24, -0.48), Vector3(0.9, 0.1, -0.38), Vector3(0.36, 0, 0.92)]],
-	],
-	chop = [
-		[
-			[0.2, Vector3(0.3, 0.02, -0.38), Vector3(0.62, 0.66, 0.42), Vector3(-0.5, 0.55, -0.66)],
-			[0.33, Vector3(0.2, -0.05, -0.54), Vector3(0.5, 0.45, -0.72), Vector3(-0.65, -0.35, -0.65)],
-			[0.42, Vector3(0.04, -0.18, -0.6), Vector3(-0.08, -0.04, -1), Vector3(-0.85, -0.52, 0.05)],
-			[0.54, Vector3(-0.14, -0.3, -0.5), Vector3(-0.72, -0.42, -0.55), Vector3(-0.45, -0.4, 0.8)],
-			[0.68, Vector3(-0.18, -0.33, -0.44), Vector3(-0.85, -0.45, -0.25), Vector3(-0.2, -0.3, 0.93)]],
-		[
-			[0.2, Vector3(-0.1, 0.0, -0.4), Vector3(-0.66, 0.66, 0.3), Vector3(0.45, 0.55, -0.7)],
-			[0.33, Vector3(-0.04, -0.06, -0.54), Vector3(-0.5, 0.4, -0.76), Vector3(0.7, -0.3, -0.65)],
-			[0.42, Vector3(0.05, -0.19, -0.6), Vector3(0.05, -0.04, -1), Vector3(0.88, -0.48, 0.05)],
-			[0.54, Vector3(0.2, -0.3, -0.5), Vector3(0.7, -0.4, -0.6), Vector3(0.5, -0.35, 0.8)],
-			[0.68, Vector3(0.25, -0.32, -0.44), Vector3(0.84, -0.4, -0.3), Vector3(0.25, -0.3, 0.92)]],
-	],
-	smash = [
-		[
-			[0.22, Vector3(0.12, 0.08, -0.34), Vector3(0.12, 0.62, 0.78), Vector3(0, 0.78, -0.62)],
-			[0.33, Vector3(0.09, 0.04, -0.48), Vector3(0.05, 0.9, -0.42), Vector3(0, -0.42, -0.9)],
-			[0.4, Vector3(0.05, -0.2, -0.6), Vector3(0.0, -0.18, -0.98), Vector3(0, -0.98, 0.18)],
-			[0.5, Vector3(0.05, -0.33, -0.54), Vector3(0.0, -0.45, -0.9), Vector3(0, -0.9, 0.45)],
-			[0.64, Vector3(0.05, -0.32, -0.54), Vector3(0.02, -0.4, -0.92), Vector3(0, -0.92, 0.4)]],
-	],
-	thrust = [
-		[
-			[0.2, Vector3(0.28, -0.24, -0.2), Vector3(-0.16, 0.06, -0.98), Vector3(0, -1, 0)],
-			[0.4, Vector3(0.13, -0.2, -0.66), Vector3(-0.05, 0.06, -1), Vector3(0.2, -1, 0)],
-			[0.5, Vector3(0.12, -0.2, -0.7), Vector3(-0.05, 0.06, -1), Vector3(0.3, -1, 0)],
-			[0.75, Vector3(0.24, -0.27, -0.3), Vector3(-0.13, 0.08, -0.98), Vector3(0, -1, 0)]],
-	],
 	cast = [ # fire: wound up, then hurled
 		[
 			[0.18, Vector3(0.36, -0.16, -0.4), Vector3(0.26, 0.9, 0.36), Vector3(1, 0, 0)],
@@ -85,7 +47,7 @@ const SWINGS := {
 }
 const ANIMS := {epee = "slash", hache = "chop", marteau = "smash", lance = "thrust", arc = "shoot", arbalete = "shoot", feu = "cast", givre = "cast", foudre = "cast"}
 ## Where shots leave the weapon.
-const SPECIALS := {marteau = "smash", feu = "invoke", givre = "plant", foudre = "invoke"}
+const SPECIALS := {feu = "invoke", givre = "plant", foudre = "invoke"}
 const MUZZLE := {arc = Vector3(0, 0, -0.2), arbalete = Vector3(0, 0.05, -0.45), feu = Vector3(0, 0.62, 0), givre = Vector3(0, 0.62, 0), foudre = Vector3(0, 0.61, 0)}
 ## The staffs of frost and lightning stream: held out for as long as the button is.
 const STREAM := [Vector3(0.15, -0.2, -0.62), Vector3(-0.1, 0.44, -0.89), Vector3(1, 0, 0)]
@@ -96,6 +58,7 @@ const AIM := [Vector3(0.2, -0.16, -0.56), Vector3(-0.22, 0.72, -0.66), Vector3(1
 
 var player: Player
 var side := 1.0 # which way the last blow went
+var tilt := 0.28 # and its slope
 
 var _type := ""
 var _weapon := Node3D.new()
@@ -109,11 +72,24 @@ var _stream := 0.0
 var _spin := 0.0
 var _special := false
 var _keys := []
+var _from := Transform3D.IDENTITY # where the blow started: the last one may not be over
+var _pose := Transform3D.IDENTITY
 var _t := 1.0 # progress of the current swing
 var _clock := 0.0
 var _time := 0.3
 var _wait := 0.1
 var _combo := 0
+# A second one-handed weapon lives in a mirror: the same gestures, on its own clock.
+var _off := Node3D.new()
+var _off_type := ""
+var _off_mesh: MeshInstance3D
+var _off_keys := []
+var _off_from := Transform3D.IDENTITY
+var _off_pose := Transform3D.IDENTITY
+var _off_clock := 1.0
+var _off_time := 0.3
+var _off_wait := 0.1
+var _off_combo := 0
 var _draw := 1.0 # how far the bow string is drawn
 var _raise := 0.0 # 0 while the weapon is being switched
 var _aim := 0.0
@@ -126,6 +102,7 @@ var _was_air := false
 
 func _ready() -> void:
 	add_child(_weapon)
+	add_child(_off)
 	var mat := WeaponModels.material(true)
 	for s in ["r", "l"]:
 		var list := []
@@ -146,13 +123,23 @@ func _ready() -> void:
 		_weapon.add_child(n)
 
 
-func show_weapon(w: Dictionary) -> void:
-	if _type != w.type:
+func show_weapon(w: Dictionary, second := {}) -> void:
+	if _type != w.type or _off_type != second.get("type", ""):
 		_raise = 0.0
+	_off_type = second.get("type", "")
+	if _off_mesh:
+		_off_mesh.queue_free()
+		_off_mesh = null
+	if _off_type != "":
+		_off_mesh = WeaponModels.build(second, true)
+		_off.add_child(_off_mesh)
+	_off_clock = 1.0
+	_off_time = 0.3
+	_off_keys = []
 	_type = w.type
 	if _mesh:
 		_mesh.queue_free()
-	_mesh = WeaponModels.build(w)
+	_mesh = WeaponModels.build(w, _off_type != "")
 	_weapon.add_child(_mesh)
 	_parts = {}
 	for n in _mesh.get_children():
@@ -168,14 +155,40 @@ func show_weapon(w: Dictionary) -> void:
 	_draw = 1.0
 
 
-## Plays one blow that lasts `time` seconds and lands after `wait`.
-func swing(time: float, wait := 0.0, special := false) -> void:
-	var list: Array = SWINGS[ANIMS[_type]]
-	_combo += 1
-	_keys = list[_combo % list.size()]
-	side = 1.0 if _combo % 2 == 0 else -1.0
+## Plays one blow that lasts `time` seconds and lands after `wait`. hand 1: the second weapon.
+func swing(time: float, wait := 0.0, special := false, hand := 0, anim := "") -> void:
+	if hand == 1 and _off_type == "":
+		return
+	var type := _off_type if hand == 1 else _type
+	var style: String = anim if anim != "" else ANIMS[type]
+	if _off_type != "":
+		style = "twin_smash" if style == "smash" else "twin"
+	var count := 0
+	if hand == 1:
+		_off_combo += 1
+		count = _off_combo
+	else:
+		_combo += 1
+		count = _combo
+	var keys: Array
+	if Gestures.SWINGS.has(style):
+		var i: int = count % Gestures.SWINGS[style].size()
+		keys = Gestures.path(style, i)
+		side = Gestures.SWINGS[style][i].side * (-1.0 if hand == 1 else 1.0)
+		tilt = Gestures.SWINGS[style][i].tilt * (-1.0 if hand == 1 else 1.0)
+	else:
+		keys = SWINGS[style][count % SWINGS[style].size()]
+	if hand == 1:
+		_off_keys = keys
+		_off_from = _off_pose
+		_off_time = time
+		_off_wait = wait
+		_off_clock = 0.0
+		return
+	_keys = keys
+	_from = _pose
 	_special = special
-	if special and _type in SPECIALS:
+	if special and anim == "" and _type in SPECIALS and _off_type == "":
 		_keys = SWINGS[SPECIALS[_type]][0]
 	_time = time
 	_wait = wait
@@ -190,14 +203,16 @@ static func _basis(dir: Vector3, edge: Vector3) -> Basis:
 	return Basis(x, y, x.cross(y))
 
 
-func _pose_at(k: float) -> Transform3D:
-	var rest: Array = REST.get(_type, REST.feu)
+func _pose_at(k: float, keys: Array, hand := 0) -> Transform3D:
+	var rest: Array = PAIRED[hand] if _off_type != "" else REST.get(_type, REST.feu)
 	var home := Transform3D(_basis(rest[1], rest[2]), rest[0])
-	if k >= 1.0 or _keys.is_empty() or ANIMS[_type] == "shoot":
+	if _off_type != "" or Gestures.SWINGS.has(ANIMS[_type]):
+		return Gestures.at(keys, k, _from if hand == 0 else _off_from, home, (_type if hand == 0 else _off_type) != "hache")
+	if k >= 1.0 or keys.is_empty() or ANIMS[_type] == "shoot":
 		return home
 	var from := home
 	var t0 := 0.0
-	for key in _keys:
+	for key in keys:
 		var to := Transform3D(_basis(key[2], key[3]), key[1])
 		if k < key[0]:
 			var f: float = (k - t0) / (key[0] - t0)
@@ -209,20 +224,30 @@ func _pose_at(k: float) -> Transform3D:
 	return _blend(from, home, smoothstep(0.0, 1.0, (k - t0) / (1.0 - t0)))
 
 
+## How far an arm is pulled back by the blow of the other one.
+static func _drawn(k: float) -> Vector3:
+	return Vector3(0.05, -0.035, 0.09) * (smoothstep(0.12, 0.42, k) - smoothstep(0.5, 1.0, k))
+
+
 static func _blend(a: Transform3D, b: Transform3D, f: float) -> Transform3D:
 	return Transform3D(Basis(a.basis.get_rotation_quaternion().slerp(b.basis.get_rotation_quaternion(), f)), a.origin.lerp(b.origin, f))
 
 
+## Stretches time so that the blow lands exactly when the damage does.
+static func _moment(clock: float, time: float, wait: float) -> float:
+	if wait <= 0.0:
+		return minf(clock / time, 1.0)
+	return HIT * clock / wait if clock < wait else minf(HIT + (1.0 - HIT) * (clock - wait) / maxf(time - wait, 0.05), 1.0)
+
+
 func update(delta: float, aiming: bool) -> void:
 	_clock += delta
-	# Stretch time so that the blow lands exactly when the damage does.
-	if _wait > 0.0 and _clock < _wait:
-		_t = HIT * _clock / _wait
-	else:
-		_t = minf(HIT + (1.0 - HIT) * (_clock - _wait) / maxf(_time - _wait, 0.05), 1.0) if _wait > 0.0 else minf(_clock / _time, 1.0)
+	_off_clock += delta
+	_t = _moment(_clock, _time, _wait)
 	_raise = minf(_raise + delta / 0.28, 1.0)
 	_aim = move_toward(_aim, 1.0 if aiming else 0.0, delta * 7.0)
-	var pose := _pose_at(_t)
+	var pose := _pose_at(_t, _keys)
+	_pose = pose
 	_stream = move_toward(_stream, 1.0 if _type in ["givre", "foudre"] and not _special and _clock < 0.32 else 0.0, delta * 6.0)
 	if _type in ["givre", "foudre"] and not _special:
 		var shake := Vector3(randf() - 0.5, randf() - 0.5, 0) * 0.004 * _stream
@@ -254,23 +279,36 @@ func update(delta: float, aiming: bool) -> void:
 	if player.dash_time > 0.0:
 		off.z += 0.05
 	pose.origin += off
-	var tilt := Basis(Vector3.BACK, -_sway.x * 2.2) * Basis(Vector3.RIGHT, _sway.y * 1.6 - _land * 1.5)
+	var lean := Basis(Vector3.BACK, -_sway.x * 2.2) * Basis(Vector3.RIGHT, _sway.y * 1.6 - _land * 1.5)
 
 	if _type == "arc":
 		var kick := pow(1.0 - _t, 3.0)
 		pose.origin += Vector3(0.012 * sin(_t * 40.0) * kick, 0, kick * 0.05)
 		# Aimed at the sky for the rain of arrows, turned aside to reach for the next one.
 		var lift := maxf(_aim, 1.0 - smoothstep(0.25, 0.6, _t) if _special and _t < 1.0 else 0.0)
-		tilt = tilt * Basis(Vector3.RIGHT, kick * 0.06 + lift * 0.75) * Basis(Vector3.BACK, 0.16 * _busy(0.05, 0.6))
+		lean = lean * Basis(Vector3.RIGHT, kick * 0.06 + lift * 0.75) * Basis(Vector3.BACK, 0.16 * _busy(0.05, 0.6))
 		pose.origin += Vector3(-0.02, 0.05, -0.05) * lift
 	elif _type == "arbalete":
 		var kick := pow(1.0 - minf(_t * 1.6, 1.0), 3.0) * (1.7 if _special else 1.0)
 		pose.origin += Vector3(0, 0.012, 0.085) * kick
 		var work := _busy(0.12, 0.86)
 		pose.origin += Vector3(-0.035, 0.015, 0.02) * work
-		tilt = tilt * Basis(Vector3.RIGHT, kick * 0.2 + work * 0.2) * Basis(Vector3.BACK, work * 0.42) * Basis(Vector3.UP, work * 0.16)
-	pose.basis = tilt * pose.basis
+		lean = lean * Basis(Vector3.RIGHT, kick * 0.2 + work * 0.2) * Basis(Vector3.BACK, work * 0.42) * Basis(Vector3.UP, work * 0.16)
+	if _off_type != "":
+		pose.origin += _drawn(_moment(_off_clock, _off_time, _off_wait))
+	elif _t < 1.0 and Gestures.SWINGS.has(ANIMS[_type]): # the whole upper body follows the blow
+		off.x -= 0.02 * side * sin(PI * smoothstep(0.1, 0.9, _t))
+	pose.basis = lean * pose.basis
 	_weapon.transform = pose
+	_off.visible = _off_type != ""
+	if _off.visible:
+		var k := _moment(_off_clock, _off_time, _off_wait)
+		var other := _pose_at(k, _off_keys, 1)
+		_off_pose = other
+		# The shoulders turn: while one arm strikes, the other is drawn back.
+		other.origin += _drawn(_t)
+		var mirror := Basis.from_scale(Vector3(-1, 1, 1))
+		_off.transform = Transform3D(lean * mirror * other.basis * mirror * Basis(Vector3.UP, PI), other.origin * Vector3(-1, 1, 1) + off)
 	_place_hands(pose)
 	_magic(delta)
 
@@ -278,7 +316,7 @@ func update(delta: float, aiming: bool) -> void:
 func _place_hands(pose: Transform3D) -> void:
 	var r = null
 	var l = null
-	var hold: Array = WeaponModels.HOLDS[_type]
+	var hold: Array = WeaponModels.HOLDS[_type] if _off_type == "" else [[0.0, 0.0], null]
 	if hold[0] != null:
 		r = pose * Transform3D(_grip("r", pose), Vector3(0, hold[0][0], 0))
 	if hold[1] != null:
@@ -307,6 +345,9 @@ func _place_hands(pose: Transform3D) -> void:
 			r = pose * Transform3D(Basis(Vector3.RIGHT, 0.2), Vector3(0, -0.062, 0.09))
 			_cock()
 			l = pose * Transform3D(Basis(Vector3.BACK, -PI / 2.0 + 0.25) * Basis(Vector3.RIGHT, 0.5), Vector3(0, -0.03, -0.2 + _parts.pump.position.z + 0.2))
+	if _off_type != "":
+		var place: Transform3D = _off.transform
+		l = place * Transform3D(_grip("l", place), Vector3.ZERO)
 	_hand("r", r, 0)
 	if l == null and _aim > 0.02: # the free hand traces the spell
 		l = Transform3D(Basis(Vector3.UP, 0.35) * Basis(Vector3.RIGHT, 1.0) * Basis(Vector3.BACK, 0.5), Vector3(-0.24, -0.5 + 0.3 * _aim + 0.01 * sin(_clock * 6.0), -0.5))
@@ -406,7 +447,10 @@ func _hand(s: String, at, part: int) -> void:
 	_hands[s][part].transform = hand
 	var wrist := hand * Vector3(0.012 if s == "r" else -0.012, 0, 0.066)
 	var x := 1.0 if s == "r" else -1.0
-	var shoulder := Vector3(0.24 * x, -0.42, 0.06)
+	# A raised arm keeps its elbow out, clear of the eyes.
+	var lift := smoothstep(-0.25, 0.0, wrist.y)
+	var across := smoothstep(0.05, -0.15, wrist.x * x)
+	var shoulder := Vector3((0.24 + 0.1 * lift) * x, -0.42 - 0.12 * across, 0.06 - 0.16 * across)
 	# Elbow: where two 32 cm bones meet, bent outwards and down.
 	const BONE := 0.32
 	var span := wrist - shoulder
@@ -419,8 +463,9 @@ func _hand(s: String, at, part: int) -> void:
 	# The wrist only bends so far; past that the forearm follows the hand.
 	var straight := hand.basis.z.normalized()
 	var bend := straight.angle_to(dir)
-	if bend > 0.95:
-		dir = straight.slerp(dir, 0.95 / bend).normalized()
+	var limit := 0.95 + 0.4 * maxf(lift, across)
+	if bend > limit:
+		dir = straight.slerp(dir, limit / bend).normalized()
 	var up := hand.basis.y - dir * hand.basis.y.dot(dir)
 	up = up.normalized() if up.length() > 0.05 else dir.cross(Vector3.RIGHT).normalized()
 	_hands[s][2].transform = Transform3D(Basis(up.cross(dir), up, dir), wrist)

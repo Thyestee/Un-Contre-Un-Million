@@ -33,7 +33,7 @@ var pitch := 0.0
 # Input, filled from the keyboard and mouse or by Autoplay.
 var in_move := Vector2.ZERO
 var in_attack := false
-var in_special := false
+var in_special := [false, false] # right click, E
 var in_jump := false
 var in_dash := false
 var bot := false
@@ -50,7 +50,7 @@ var _dive := 0.0 # the camera dips on landing
 var _dive_v := 0.0
 var _fall := 0.0
 var _leech := 0.0
-var _shown := {}
+var _shown := []
 var still := 0.0 # seconds without moving
 var _run := 0.0 # metres covered since the last spark of the "Dynamo"
 var _spirits := 0 # kills waiting to become a wisp
@@ -91,9 +91,10 @@ func refresh_weapon() -> void:
 		slot = 0
 	G.compute_stats(slot)
 	hp = minf(hp, G.stats.max_hp)
-	if weapon() != _shown: # stats change far more often than weapons
-		_shown = weapon()
-		view.show_weapon(_shown)
+	var held := [weapon(), G.off(slot)]
+	if held != _shown: # stats change far more often than weapons
+		_shown = held
+		view.show_weapon(held[0], held[1])
 
 
 func weapon() -> Dictionary:
@@ -142,7 +143,7 @@ func _read_input() -> void:
 		return
 	in_move = Vector2.ZERO
 	in_attack = false
-	in_special = false
+	in_special = [false, false]
 	if not active:
 		in_jump = false
 		in_dash = false
@@ -151,7 +152,7 @@ func _read_input() -> void:
 	in_move.y = float(Input.is_physical_key_pressed(KEY_W)) - float(Input.is_physical_key_pressed(KEY_S))
 	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		in_attack = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
-		in_special = Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+		in_special = [Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT), Input.is_physical_key_pressed(KEY_E)]
 
 
 func _process(delta: float) -> void:
@@ -160,7 +161,7 @@ func _process(delta: float) -> void:
 	if alive:
 		_move(delta)
 		if active or bot:
-			arsenal.hold_special(in_special, in_attack)
+			arsenal.hold_specials(in_special, in_attack)
 			if in_attack and not arsenal.aiming:
 				arsenal.attack()
 		hp = minf(hp + G.stats.max_hp * G.stats.regen / 100.0 * delta, G.stats.max_hp)
@@ -176,7 +177,7 @@ func _process(delta: float) -> void:
 
 func _move(delta: float) -> void:
 	var dir := (flat_forward() * in_move.y + flat_forward().cross(Vector3.UP) * in_move.x).limit_length(1.0)
-	var speed: float = SPEED * G.stats.move_mult * (0.5 if slow > 0.0 and G.stats.unmoved <= 0 else 1.0)
+	var speed: float = SPEED * G.stats.move_mult * (0.5 if slow > 0.0 and not firm() else 1.0) * (1.35 if arsenal.on("vent") else 1.0)
 	var floor_y := Arena.ground(position.x, position.z)
 	var was := grounded
 	grounded = position.y <= floor_y + 0.02 and vel.y <= 0.0
@@ -236,6 +237,11 @@ func _move(delta: float) -> void:
 				Sfx.play("step", randf_range(0.85, 1.15), -13.0)
 
 
+## Nothing pushes or slows the hero down.
+func firm() -> bool:
+	return G.stats.unmoved > 0 or arsenal.on("pierre")
+
+
 ## Moving at full speed.
 func running() -> bool:
 	return dash_time > 0.0 or Vector2(vel.x, vel.z).length() > SPEED * 0.85
@@ -247,6 +253,7 @@ func dash(dir: Vector3, time: float) -> void:
 	dash_time = time
 	invincible = maxf(invincible, time + 0.12)
 	Sfx.play("dash", 1.0, -3.0)
+	arsenal.on_dash()
 	if G.stats.dashburst > 0:
 		arsenal.dash_blast(G.stats.dashburst / 100.0)
 	if G.stats.emberstep > 0:
@@ -256,12 +263,12 @@ func dash(dir: Vector3, time: float) -> void:
 func hurt(damage: float, flags: int, knock: Vector2) -> void:
 	if not alive:
 		return
-	if flags & 8 and G.stats.unmoved <= 0: # inhaled by a Glouton: a steady pull, not a hit
+	if flags & 8 and not firm(): # inhaled by a Glouton: a steady pull, not a hit
 		push += Vector3(knock.x, 0, knock.y).limit_length(3.0)
 	if damage <= 0.0 or invincible > 0.0:
 		return
 	invincible = HURT_PAUSE
-	var taken: float = damage * G.stats.taken_mult
+	var taken: float = damage * G.stats.taken_mult * arsenal.shelter()
 	if hp < G.stats.max_hp * 0.35:
 		taken *= maxf(1.0 - G.stats.rampart / 100.0, 0.2)
 	if G.stats.rooted > 0 and still > 0.8:
@@ -271,13 +278,15 @@ func hurt(damage: float, flags: int, knock: Vector2) -> void:
 		arsenal.chill(5.0, G.stats.chill)
 	if G.stats.thorns > 0 and hp > 0.0:
 		arsenal.nova(4.5 * G.stats.area_mult, G.stats.thorns)
+	if arsenal.on("garde") and hp > 0.0:
+		arsenal.nova(4.5 * arsenal.area(), 1.5)
 	hurt_flash = 1.0
 	jolt(8.0 if flags & 4 else 4.0)
 	if flags & 1:
 		slow = 1.0
 	if flags & 2:
 		poison = 0.6
-	if not flags & 8 and G.stats.unmoved <= 0:
+	if not flags & 8 and not firm():
 		var k := knock.limit_length(16.0)
 		push += Vector3(k.x, 0, k.y)
 	Sfx.play("hurt", 0.8 if flags & 4 else 1.0)
@@ -309,7 +318,8 @@ func on_kills(n: int) -> void:
 	if not alive:
 		return
 	_frenzy = 3.0
-	var heal: float = minf(G.stats.max_hp * G.stats.leech / 100.0 * n / 10.0 * (1.0 + G.stats.lowleech / 100.0 if hp < G.stats.max_hp * 0.5 else 1.0), _leech)
+	arsenal.on_kills(n)
+	var heal: float = minf(G.stats.max_hp * G.stats.leech / 100.0 * n / 10.0 * (3.0 if arsenal.on("ouragan") and G.flags.has("ouragan_sang") else 1.0) * (1.0 + G.stats.lowleech / 100.0 if hp < G.stats.max_hp * 0.5 else 1.0), _leech)
 	_leech -= heal
 	if G.stats.wisp > 0:
 		_spirits += n

@@ -2,6 +2,7 @@ class_name Hud
 extends Control
 ## In-game overlay, drawn by hand in one pass.
 
+const TINTS := [UiKit.SOUL, UiKit.GOLD]
 const POP := 0.6 # seconds a damage number lives
 
 var player: Player
@@ -20,8 +21,8 @@ var _hitmark := 0.0
 var _shown_gold := 0.0
 var _hp_ghost := 1.0
 var _xp := 0.0
-var _cd_was := 0.0 # technique: share still to recharge, one frame ago
-var _ready_t := 0.0 # flash of the ring when it is back
+var _cd_was := [0.0, 0.0] # techniques: share still to recharge, one frame ago
+var _ready_t := [0.0, 0.0] # flash of the ring when one is back
 var _note := ""
 var _note_t := 0.0
 
@@ -54,12 +55,13 @@ func _process(delta: float) -> void:
 	_banner_t -= delta
 	_streak_t -= delta
 	_note_t -= delta
-	_ready_t -= delta
-	var cd := arsenal.special_ratio()
-	if cd <= 0.0 and _cd_was > 0.0 and in_wave:
-		_ready_t = 0.45
-		Sfx.play("click", 1.8, -12.0)
-	_cd_was = cd
+	for i in 2:
+		_ready_t[i] -= delta
+		var cd := arsenal.special_ratio(i)
+		if cd <= 0.0 and _cd_was[i] > 0.0 and in_wave:
+			_ready_t[i] = 0.45
+			Sfx.play("click", 1.8 + 0.3 * i, -12.0)
+		_cd_was[i] = cd
 	var xp := G.xp / Perks.need(G.level)
 	_xp = xp if xp < _xp else lerpf(_xp, xp, minf(delta * 8.0, 1.0))
 	_hitmark -= delta
@@ -150,7 +152,8 @@ func _draw() -> void:
 				draw_line(c + e * 12, c + e * 20, UiKit.GOLD, 2.5)
 
 	if player.alive and in_wave:
-		_recharge(c)
+		for i in arsenal.techs().size():
+			_recharge(c, i)
 
 	const EDGE := 36.0
 	var low := s.y - EDGE
@@ -179,10 +182,12 @@ func _draw() -> void:
 	if _note_t > 0.0:
 		_text(Vector2(c.x, 134), _note, 19, Color(UiKit.GREEN.lightened(0.2), minf(_note_t, 1.0)), HORIZONTAL_ALIGNMENT_CENTER)
 	if arsenal.aiming:
-		var wait: float = arsenal.special_cd[player.slot]
+		var wait := arsenal.wait_for(arsenal.aimed)
 		_text(c + Vector2(0, 120), "Relâchez pour frapper, clic gauche pour annuler" if wait <= 0.0 else "Prêt dans %.1f s" % wait, 20, UiKit.PAPER, HORIZONTAL_ALIGNMENT_CENTER)
 
 	_weapons(Vector2(s.x - EDGE, low))
+	if in_wave:
+		_states(Vector2(c.x, s.y - 74))
 
 	if _streak >= 5:
 		var k := clampf(_streak_t, 0.0, 1.0)
@@ -196,23 +201,25 @@ func _draw() -> void:
 		_text(Vector2(EDGE, 130), "%d i/s  %d ennemis présents" % [Engine.get_frames_per_second(), horde.alive], 20, UiKit.GREEN)
 
 
-## Ring around the crosshair: fills up as the technique recharges, then flashes and fades to a thin line.
-func _recharge(c: Vector2) -> void:
-	const R := 27.0
-	var k := 1.0 - arsenal.special_ratio()
+## Ring around the crosshair: fills up as a technique recharges, then flashes and fades to a thin
+## line. The second technique has its own, wider and golden.
+func _recharge(c: Vector2, i: int) -> void:
+	var radius := 27.0 + 9.0 * i
+	var tint: Color = TINTS[i]
+	var k := 1.0 - arsenal.special_ratio(i)
 	if k < 1.0:
-		draw_arc(c, R, 0.0, TAU, 48, Color(UiKit.INK, 0.55), 7.0, true)
-		draw_arc(c, R, 0.0, TAU, 48, Color(UiKit.PAPER, 0.18), 3.5, true)
-		draw_arc(c, R, -PI / 2.0, -PI / 2.0 + TAU * k, 48, UiKit.SOUL.lerp(Color.WHITE, 0.15), 3.5, true)
-		var left: float = arsenal.special_cd[player.slot]
+		draw_arc(c, radius, 0.0, TAU, 48, Color(UiKit.INK, 0.55), 6.5, true)
+		draw_arc(c, radius, 0.0, TAU, 48, Color(UiKit.PAPER, 0.18), 3.0, true)
+		draw_arc(c, radius, -PI / 2.0, -PI / 2.0 + TAU * k, 48, tint.lerp(Color.WHITE, 0.15), 3.0, true)
+		var left := arsenal.wait_for(i)
 		if left > 0.95:
-			_text(c + Vector2(0, R + 26), "%d" % ceili(left), 18, Color(UiKit.SOUL, 0.9), HORIZONTAL_ALIGNMENT_CENTER)
+			_text(c + Vector2(-26 + 52 * i if arsenal.techs().size() > 1 else 0, 64), "%d" % ceili(left), 18, Color(tint, 0.9), HORIZONTAL_ALIGNMENT_CENTER)
 		return
-	draw_arc(c, R, 0.0, TAU, 48, Color(UiKit.INK, 0.35), 4.0, true)
-	draw_arc(c, R, 0.0, TAU, 48, Color(UiKit.SOUL, 0.6), 1.6, true)
-	if _ready_t > 0.0:
-		var f := _ready_t / 0.45
-		draw_arc(c, R + (1.0 - f) * 20.0, 0.0, TAU, 48, Color(Color.WHITE.lerp(UiKit.SOUL, 1.0 - f), f), 1.0 + 6.0 * f, true)
+	draw_arc(c, radius, 0.0, TAU, 48, Color(UiKit.INK, 0.35), 4.0, true)
+	draw_arc(c, radius, 0.0, TAU, 48, Color(tint, 0.55), 1.6, true)
+	if _ready_t[i] > 0.0:
+		var f: float = _ready_t[i] / 0.45
+		draw_arc(c, radius + (1.0 - f) * 20.0, 0.0, TAU, 48, Color(Color.WHITE.lerp(tint, 1.0 - f), f), 1.0 + 6.0 * f, true)
 
 
 ## Points at the closest enemy when few are left or when they are far away.
@@ -228,17 +235,46 @@ func _arrow(c: Vector2) -> void:
 	draw_colored_polygon(PackedVector2Array([p + d * 19, p + n * 12 - d * 6, p - n * 12 - d * 6]), UiKit.RED)
 
 
-## Bottom right: weapon in hand, its mastery, its technique; the other weapon above, dimmed.
+## Bottom centre: what the last techniques still give, and for how long.
+func _states(at: Vector2) -> void:
+	const SHOWN := {
+		garde = ["Garde d'acier", 5.0, Palette.STEEL], rage = ["Rage sanglante", 6.0, UiKit.RED], pierre = ["Peau de pierre", 6.0, Palette.STONE],
+		moulinet = ["Moulinet", 2.4, UiKit.GOLD], rafale = ["Rafale", 5.0, UiKit.GREEN], survolte = ["Survoltage", 4.0, UiKit.GOLD],
+		elan = ["Élan", 3.0, UiKit.GOLD], orbite = ["Orbite de fer", 5.0, Palette.STEEL], ouragan = ["Ouragan de haches", 4.0, UiKit.RED],
+	}
+	var live := SHOWN.keys().filter(func(id): return arsenal.on(id))
+	var x := at.x - (live.size() - 1) * 85.0
+	for id in live:
+		var color: Color = SHOWN[id][2].lightened(0.2)
+		_text(Vector2(x, at.y), SHOWN[id][0], 18, color, HORIZONTAL_ALIGNMENT_CENTER)
+		_bar(Rect2(x - 70, at.y + 9, 140, 5), arsenal.buffs[id] / SHOWN[id][1], color)
+		x += 170.0
+
+
+## Bottom right: weapon in hand, its techniques and the key of each; the other weapon above, dimmed.
 func _weapons(corner: Vector2) -> void:
 	var w := G.weapon(player.slot)
 	if w.is_empty():
 		return
-	var t: Dictionary = Weapons.TYPES[w.type]
-	var k := arsenal.special_ratio()
-	var right := HORIZONTAL_ALIGNMENT_RIGHT
-	_text(corner - Vector2(0, 42), w.name, 24, Weapons.QUALITIES[w.q].color.lightened(0.15), right)
-	_text(corner - Vector2(0, 14), t.special if k <= 0.0 else "%s  %.1f s" % [t.special, arsenal.special_cd[player.slot]], 20, UiKit.PAPER if k <= 0.0 else UiKit.MUTED, right)
-	_bar(Rect2(corner - Vector2(260, 5), Vector2(260, 5)), 1.0 - k, UiKit.SOUL if k <= 0.0 else UiKit.MUTED)
+	const RIGHT := HORIZONTAL_ALIGNMENT_RIGHT
+	var y := 5.0
+	var techs := arsenal.techs()
+	for i in range(techs.size() - 1, -1, -1):
+		var left := arsenal.wait_for(i)
+		var ready := left <= 0.0
+		var name_: String = Techniques.LIST[techs[i]].name
+		_bar(Rect2(corner - Vector2(330, y), Vector2(330, 4)), 1.0 - arsenal.special_ratio(i), TINTS[i] if ready else UiKit.MUTED)
+		_text(corner - Vector2(330, y + 9), ["Clic droit", Menu._key(KEY_E)][i], 15, UiKit.MUTED)
+		_text(corner - Vector2(0, y + 9), name_ if ready else "%s  %s s" % [name_, ("%.1f" % left).replace(".", ",")], 19, UiKit.PAPER if ready else UiKit.MUTED, RIGHT)
+		y += 36.0
+	if techs.is_empty() and G.talent_points(G.kind(player.slot)) > 0:
+		_text(corner - Vector2(0, y + 5), "Une technique à apprendre au campement", 16, UiKit.GREEN, RIGHT)
+		y += 28.0
+	var held := [w, G.off(player.slot)]
+	for i in [1, 0]:
+		if not held[i].is_empty():
+			_text(corner - Vector2(0, y + 5), "%s  %d" % [held[i].name, Weapons.level(held[i])], 23 if i == 0 else 20, Weapons.QUALITIES[held[i].q].color.lightened(0.15), RIGHT)
+			y += 30.0
 	var other := G.weapon(1 - player.slot)
 	if not other.is_empty():
-		_text(corner - Vector2(0, 76), other.name, 16, Color(Weapons.QUALITIES[other.q].color, 0.75), right)
+		_text(corner - Vector2(0, y + 5), other.name, 16, Color(Weapons.QUALITIES[other.q].color, 0.75), RIGHT)

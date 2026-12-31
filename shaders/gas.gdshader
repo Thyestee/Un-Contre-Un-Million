@@ -17,4 +17,5 @@ void fragment() {
 	ROUGHNESS = 1.0;
 	// Never blinds the player: fades out close to the camera.
 	ALPHA = smoothstep(0.15, 0.9, face) * 0.34 * clamp(v_left, 0.0, 1.0) * smoothstep(1.5, 6.0, near);
+	ALPHA *= mix(1.0, 0.4, smoothstep(8.0, 32.0, near)); // far clouds pile up on screen: they must not hide the horde
 }

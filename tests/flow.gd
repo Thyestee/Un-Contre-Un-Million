@@ -118,7 +118,7 @@ func _ready() -> void:
 			await press(KEY_ESCAPE)
 			var offer: Array = G.perk_choices()
 			await press(KEY_1)
-			picked = G.perks.has(offer[0]) and not get_tree().paused
+			picked = G.perks.has(offer[0].id) and not get_tree().paused
 			G.stats.dmg_mult *= 20.0
 		var to: Vector3 = main.horde.near_dir
 		main.player.yaw = atan2(-to.x, -to.z)
@@ -143,7 +143,7 @@ func _ready() -> void:
 	G.mastery = {epee = 60}
 	main._enter_camp(Camp.MASTERIES)
 	await wait(0.3)
-	check(await click("", "Fil aiguisé") and G.talents.epee[0][0] == 1, "un point de talent se place à la souris")
+	check(await click("", "⚔ Estoc fulgurant") and G.talents.epee[0][0] == 1 and G.techs(0) == ["estoc"], "un point de talent se place à la souris")
 	await shot("talents")
 	check(await click("Tout reprendre") and G.talent_points("epee") == G.mastery_level("epee"), "les points se reprennent")
 	main._to_title()
@@ -154,6 +154,13 @@ func _ready() -> void:
 	# A technique aimed at the ground: held = preview, left click = cancel, released = strike.
 	G.add_weapon(Weapons.roll(5, 0.0, 0.0, G.rng, "feu", 2))
 	G.equip(G.weapons.size() - 1, 0)
+	mouse(MOUSE_BUTTON_RIGHT, true)
+	await wait(0.2)
+	mouse(MOUSE_BUTTON_RIGHT, false)
+	check(not main.arsenal.aiming and main.arsenal.cds.is_empty(), "sans technique apprise, le clic droit ne fait rien")
+	G.mastery.feu = 2000
+	G.learn("feu", 0, 0)
+	G.learn("feu", 2, 0)
 	main.player.pitch = -0.25
 	mouse(MOUSE_BUTTON_RIGHT, true)
 	await wait(0.4)
@@ -164,12 +171,28 @@ func _ready() -> void:
 	mouse(MOUSE_BUTTON_LEFT, false)
 	mouse(MOUSE_BUTTON_RIGHT, false)
 	await wait(0.1)
-	check(not main.arsenal.aiming and main.arsenal.special_cd[0] == 0.0, "clic gauche : la visée s'annule")
+	check(not main.arsenal.aiming and main.arsenal.wait_for(0) == 0.0, "clic gauche : la visée s'annule")
 	mouse(MOUSE_BUTTON_RIGHT, true)
 	await wait(0.2)
 	mouse(MOUSE_BUTTON_RIGHT, false)
 	await wait(0.2)
-	check(main.arsenal.special_cd[0] > 0.0 and not main.fx._preview.visible, "relâcher déclenche la technique")
+	check(main.arsenal.wait_for(0) > 0.0 and not main.fx._preview.visible, "relâcher déclenche la technique")
+	check(main.arsenal.wait_for(1) == 0.0, "l'autre technique reste prête")
+	hold(KEY_E, true)
+	await wait(0.1)
+	hold(KEY_E, false)
+	check(main.arsenal.wait_for(1) > 0.0, "E lance la deuxième technique")
+	await shot("deux_techniques")
+	# A weapon in each hand
+	G.add_weapon(Weapons.roll(5, 0.0, 0.0, G.rng, "epee", 2))
+	G.equip(G.weapons.size() - 1, 0)
+	G.add_weapon(Weapons.roll(5, 0.0, 0.0, G.rng, "hache", 3))
+	G.equip(G.weapons.size() - 1, 2)
+	mouse(MOUSE_BUTTON_LEFT, true)
+	await wait(1.2)
+	await shot("deux_mains")
+	mouse(MOUSE_BUTTON_LEFT, false)
+	check(G.dual(0) and main.player.view._off.visible, "une arme dans chaque main")
 	main.player.invincible = 0.0
 	main.player.hurt(1e9, 0, Vector2.ZERO)
 	await wait(3.0)

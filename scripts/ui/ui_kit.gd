@@ -175,16 +175,26 @@ static func weapon_card(w: Dictionary, width := 250.0) -> PanelContainer:
 	var name_ := label(w.name, 21, q.color, true)
 	name_.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(name_)
-	v.add_child(label("%s · niveau %d" % [q.name, w.ilvl], 14, MUTED))
-	var dps: float = Weapons.base_damage(w) * t.get("shots", 1)
-	v.add_child(label("%s dégâts   ×%s / s" % [G.num(dps), str(t.rate).replace(".", ",")], 17))
-	var d := label("%s. Clic droit : %s." % [t.desc, t.special.to_lower()], 13, MUTED)
+	var now := Weapons.level(w)
+	var row := hbox(8)
+	v.add_child(row)
+	row.add_child(label("NIV. %d" % now, 20, GOLD, true))
+	row.add_child(label(q.name + (" · niv. %d plus tard" % w.ilvl if now < w.ilvl else ""), 14, MUTED))
+	if now < w.ilvl:
+		row.tooltip_text = "Une arme n'a jamais plus de %d niveaux d'avance sur la vague : celle-ci retrouvera les siens." % Weapons.AHEAD
+		row.mouse_filter = Control.MOUSE_FILTER_STOP
+	v.add_child(label("%s dégâts / s" % G.short(Weapons.dps(w)), 19))
+	var hands := "  ·  une main" if w.type in Weapons.ONE_HAND else ""
+	v.add_child(label("%s par coup, ×%s / s%s" % [G.short(Weapons.base_damage(w) * t.get("shots", 1)), str(t.rate).replace(".", ","), hands], 14, MUTED))
+	var d := label(t.desc + ".", 13, MUTED)
 	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(d)
 	if t.get("guard", false):
-		v.add_child(label("Mêlée : -%d %% dégâts subis, soigne en tuant" % roundi((1.0 - Weapons.GUARD) * 100.0), 13, GREEN))
+		v.add_child(label("-%d %% dégâts subis, soigne en tuant" % roundi((1.0 - Weapons.GUARD) * 100.0), 13, GREEN))
 	for a in w.affixes:
-		v.add_child(label("◆ " + Weapons.affix_text(w, a), 15, q.color.lightened(0.45)))
+		var line := label("◆ " + Weapons.affix_text(w, a), 14, q.color.lightened(0.45))
+		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		v.add_child(line)
 	if w.power != "":
 		var pw := label("★ " + Weapons.POWERS[w.power].text, 15, GOLD)
 		pw.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

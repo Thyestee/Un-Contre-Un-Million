@@ -17,10 +17,11 @@ Il faut Windows 64 bits et une carte graphique compatible Vulkan. Si le jeu rale
 
 - **Lieux** : le village, le cimetière, les égouts et la grande ville. On change de lieu toutes les 5 vagues, dans un ordre propre à chaque expédition, et chaque lieu est généré à nouveau.
 - **Or** : 1 par ennemi tué, plus les bonus de perks et de l'autel. Il sert à acheter des reliques et à ouvrir des coffres.
-- **Coffres** : une arme au hasard parmi 9 types, de Commun (1 affixe) à Mythique (6 affixes). Les Légendaires et les Mythiques ont en plus un pouvoir.
-- **Niveaux** : les ennemis tués font monter de niveau. Chaque niveau propose 2 perks au hasard, à garder jusqu'à la fin de l'expédition. Ils sont répartis en 9 thèmes : 3 perks d'un même thème éveillent son affinité, 6 sa maîtrise. « Troisième voie » (1 000 âmes) en propose un troisième.
+- **Coffres** : une arme au hasard parmi 9 types, de Commun (1 affixe) à Mythique (6 affixes). Les Légendaires et les Mythiques ont en plus un pouvoir. Le niveau compte plus que la qualité : une Commune de niveau 10 bat une Mythique de niveau 5.
+- **Deux armes** : épées, hachettes et petits marteaux se tiennent aussi à deux, un dans chaque main. Cette façon de se battre a sa propre maîtrise.
+- **Niveaux** : les ennemis tués font monter de niveau. Chaque niveau propose 2 perks au hasard, à garder jusqu'à la fin de l'expédition. Ils sont répartis en 9 thèmes : 3 perks d'un même thème éveillent son affinité, 6 sa maîtrise. « Troisième voie » (1 000 âmes) en propose un troisième. Les perks cumulables ont une qualité, de Commun à Unique, que la chance améliore.
 - **Dégâts** : (arme + dégâts fixes) × pourcentages. Les dégâts fixes suivent la vague en cours. Au-delà de 100 %, les chances de critique, de double frappe, d'éclair et d'explosion deviennent des chances de supercritique, qui applique deux fois le bonus critique.
-- **Maîtrises** : tuer avec un type d'arme fait progresser sa maîtrise, jusqu'au niveau 50. Chaque niveau donne un point à placer dans l'une des 3 spécialisations de ce type. Les maîtrises sont permanentes et les points se reprennent librement.
+- **Maîtrises** : tuer avec un type d'arme fait progresser sa maîtrise, jusqu'au niveau 50. Chaque niveau donne un point à placer dans l'une des 3 spécialisations de ce type. Le premier point d'une spécialisation apprend sa technique ; on peut en connaître deux à la fois. Les maîtrises sont permanentes et les points se reprennent librement.
 - **Âmes** : gagnées uniquement par le prestige. La vague 1 vaut 1 âme, la vague 2 en vaut 2, et ainsi de suite (10 vagues = 55 âmes, 50 vagues = 1 275).
 - **Prestige** : on repart de la vague 1 sans or, ni armes, ni reliques, ni niveaux. Les maîtrises, les âmes et ce qu'elles achètent à l'autel sont permanents : puissance, survie, or par ennemi et par vague, chance dans tous les coffres, perks et reliques de départ.
 - **Bénédictions et jalons** : chaque prestige offre un bonus permanent parmi trois, selon les vagues terminées. Dix jalons récompensent la meilleure vague atteinte.
@@ -33,8 +34,9 @@ Les touches suivent leur position sur le clavier : ZQSD sur un AZERTY, WASD sur 
 | | |
 |---|---|
 | ZQSD, souris | Se déplacer, viser |
-| Clic gauche / droit | Attaquer / technique de l'arme |
-| Clic droit maintenu | Voir la zone des techniques à placer au sol (arc, feu, foudre) : relâcher frappe, le clic gauche annule |
+| Clic gauche | Attaquer |
+| Clic droit, E | Première et deuxième technique apprises |
+| Technique maintenue | Voir la zone des techniques à placer au sol : relâcher frappe, le clic gauche annule |
 | 1, 2, 3 ou souris | Choisir un perk |
 | Maj | Esquive, invulnérable |
 | Espace | Sauter, évite les ondes de choc |

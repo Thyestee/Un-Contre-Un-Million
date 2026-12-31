@@ -4,6 +4,7 @@ class_name Waves
 const LAST := 50
 const FIRST_COUNT := 10
 const LAST_COUNT := 1_000_000
+const HP_GROWTH := 1.35 # follows Weapons.GROWTH: fighting with an old weapon soon hurts
 const STAY := 5 # waves fought in a place before moving on
 
 # Who likes it where: goblins, orcs, ogres, skeletons, zombies.
@@ -24,7 +25,7 @@ static func souls(waves_done: int) -> int:
 
 
 static func hp_mult(wave: int) -> float:
-	return pow(1.18, wave - 1)
+	return pow(HP_GROWTH, wave - 1)
 
 
 static func dmg_mult(wave: int) -> float:

@@ -19,8 +19,8 @@ void vertex() { POSITION = vec4(VERTEX.xy * 2.0, 1.0, 1.0); }
 void fragment() {
 	vec2 px = thickness * max(1.0, VIEWPORT_SIZE.y / 1080.0) / VIEWPORT_SIZE;
 	vec2 uv = SCREEN_UV;
-	// Enemies wear a line twice as bold as the scenery.
-	vec2 w = px * 1.9;
+	// Enemies wear a bolder line than the scenery.
+	vec2 w = px * 1.6;
 	bool bold = foe(uv) || foe(uv + w) || foe(uv - w) || foe(uv + vec2(w.x, -w.y)) || foe(uv + vec2(-w.x, w.y));
 	if (bold) px = w;
 	float c = lin(uv, INV_PROJECTION_MATRIX);

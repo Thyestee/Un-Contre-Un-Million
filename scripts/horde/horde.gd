@@ -123,8 +123,9 @@ func setup(cap: int, arena: Arena) -> bool:
 		var look := {pose = d.pose, model_height = d.height, blood = Palette.BLOOD[d.race], bony = d.race == 3}
 		var joints: Resource = load("res://models/enemy_%02d.res" % id)
 		look.joints = joints.get_meta("joints")
-		_mm.append(_multimesh(load("res://models/enemy_%02d_far.res" % id), preload("res://shaders/enemy.gdshader"), look, _slots[id], huge))
-		_near_mm.append(_multimesh(joints, preload("res://shaders/enemy.gdshader"), look, _near_cap, huge))
+		var shader := _own_shader(look.pose, look.bony)
+		_mm.append(_multimesh(load("res://models/enemy_%02d_far.res" % id), shader, look, _slots[id], huge))
+		_near_mm.append(_multimesh(joints, shader, look, _near_cap, huge))
 		_near_rid.append(RenderingServer.multimesh_get_buffer_rd_rid(_near_mm[id].get_rid()))
 		_set1.append(_mm_set([_mm[id], _near_mm[id], _decals], "enemies"))
 		_mm[id].visible_instance_count = 0
@@ -165,6 +166,20 @@ func _params(pos: Vector3, vel: Vector3, here: bool, dt: float, inner: float, ou
 		Arena.hills.x, Arena.hills.y, _radius, harm.frozen,
 		r[0], r[1], r[2], r[3],
 		r[4], harm.burning, 0.0, 0.0]).to_byte_array()
+
+
+## The shader of the enemies with its choices made beforehand: the graphics card runs it faster.
+var _own := {}
+func _own_shader(pose: int, bony: bool) -> Shader:
+	var key := [pose, bony]
+	if not _own.has(key):
+		var s := Shader.new()
+		s.code = preload("res://shaders/enemy.gdshader").code \
+			.replace("#include \"", "#include \"res://shaders/") \
+			.replace("uniform int pose = 0", "const int pose = %d" % pose) \
+			.replace("uniform bool bony = false", "const bool bony = %s" % bony)
+		_own[key] = s
+	return _own[key]
 
 
 func _multimesh(mesh: Mesh, shader: Shader, look: Dictionary, count: int, aabb: AABB) -> MultiMesh:
@@ -453,7 +468,7 @@ func _on_readback(data: PackedByteArray) -> void:
 	alive = data.decode_u32(36)
 	for id in CLASSES: # widen or narrow the detailed zone so that it is just full
 		var used := data.decode_u32((O_NEAR_N + id) * 4)
-		_near_r[id] = clampf(_near_r[id] * (0.94 if used > _near_cap else 1.02 if used < _near_cap * 0.8 else 1.0), 2.0, NEAR_FAR)
+		_near_r[id] = clampf(_near_r[id] * (clampf(sqrt(0.9 * _near_cap / maxf(used, 1.0)), 0.3, 0.97) if used > _near_cap else 1.02 if used < _near_cap * 0.8 else 1.0), 1.5, NEAR_FAR)
 	var near := data.decode_u32(44)
 	if near != FAR:
 		near_dist = (near >> 12) / 64.0

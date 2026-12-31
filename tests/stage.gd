@@ -1,6 +1,7 @@
 extends Node
 ## Takes a picture of a fight, always from the same spot. Needs a graphics card:
 ##   godot --path . res://tests/stage.tscn -- --no-save --weapon=foudre:4 --shot2=out.png [--place=0]
+##     [--off=epee] [--learn=0,1: branches fully learned] [--cast=0|1: only that technique]
 ##     [--mob=0:200,3:100] [--special] [--tough] [--pose=x,z,yaw,pitch] [--at=3.0]
 
 func _ready() -> void:
@@ -12,6 +13,15 @@ func _ready() -> void:
 	var main: Node3D = load("res://scenes/main.tscn").instantiate()
 	add_child(main)
 	await get_tree().create_timer(0.5).timeout
+	if G.args.has("off"):
+		G.weapons.append(Weapons.roll(G.wave, 0.0, 0.0, G.rng, G.args.off, 3))
+		G.offhand = G.weapons.size() - 1
+	if G.args.has("learn"):
+		var tree := Talents.blank()
+		for b in G.args.learn.split(","):
+			for n in Talents.NODES:
+				tree[int(b)][n] = Talents.TREES[G.kind(0)][int(b)].nodes[n][1] if n == 0 or not G.args.has("bare") else 0
+		G.talents = {G.kind(0): tree}
 	main._enter_camp()
 	main._start_wave()
 	main.player.bot = true
@@ -26,10 +36,13 @@ func _ready() -> void:
 		main.player.position = Vector3(pose[0], Arena.ground(pose[0], pose[1]), pose[1])
 		main.player.yaw = pose[2]
 		main.player.pitch = pose[3]
-		if t > until - 1.3 and not G.args.has("calm"):
-			main.player.in_attack = true
+		if t > until - float(G.args.get("lead", 1.3)) and not G.args.has("calm"):
+			main.player.in_attack = not G.args.has("cast")
 			if G.args.has("special"):
-				main.arsenal.special()
+				main.arsenal.special(0)
+				main.arsenal.special(1)
+			if G.args.has("cast"):
+				main.arsenal.special(int(G.args.cast))
 		await get_tree().process_frame
 		t += get_process_delta_time()
 	await RenderingServer.frame_post_draw

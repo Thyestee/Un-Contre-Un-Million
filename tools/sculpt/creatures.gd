@@ -16,6 +16,12 @@ const SHIN_R := 10
 const EARS := 11 # follows the head, flops
 const CAPE := 12 # follows the chest, sways
 const SKIRT := 13 # follows the hips
+const HAND_L := 14 # wrists: they carry the weapons
+const HAND_R := 15
+const FOOT_L := 16
+const FOOT_R := 17
+const BELLY := 18 # lower half of the spine, under the chest
+const BONES := 19
 
 const P := preload("res://scripts/world/palette.gd")
 
@@ -30,10 +36,29 @@ var _hr := 0.06
 static func build(id: int) -> RefCounted:
 	var c = new()
 	c.s = Sculpt.new(c.k)
-	c.joints.resize(14)
+	c.joints.resize(BONES)
 	c._race(id)
 	c.s.flush()
+	c._spine()
 	return c
+
+
+## Cuts the trunk in two, so that the back bends instead of swinging in one piece.
+func _spine() -> void:
+	var from: float = joints[BELLY].y
+	var mid: float = joints[CHEST].y
+	for i in k.verts.size():
+		for slot in 2:
+			if k.skin[i * 4 + slot] != CHEST * 8:
+				continue
+			var y := k.verts[i].y
+			if k.skin[i * 4 + 2] == 0: # all chest: share it between the two halves
+				k.skin[i * 4] = CHEST * 8
+				k.skin[i * 4 + 1] = BELLY * 8
+				k.skin[i * 4 + 2] = int(255.0 * (1.0 - smoothstep(from + (mid - from) * 0.3, mid + (mid - from) * 0.7, y)))
+				break
+			elif y < mid:
+				k.skin[i * 4 + slot] = BELLY * 8
 
 
 func _race(id: int) -> void:
@@ -54,7 +79,8 @@ static func mix(a: Color, b: Color, t: float) -> Color:
 ## Places the joints. Arms hang `spread` radians away from the body.
 func rig(r: Dictionary) -> void:
 	joints[ROOT] = Vector3(0, r.hip, 0)
-	joints[CHEST] = Vector3(0, r.waist, 0)
+	joints[BELLY] = Vector3(0, r.waist, 0)
+	joints[CHEST] = Vector3(0, lerpf(r.waist, r.neck, 0.4), 0)
 	joints[HEAD] = Vector3(0, r.neck, r.get("neck_z", 0.0))
 	joints[EARS] = joints[HEAD]
 	joints[CAPE] = Vector3(0, r.shoulder.y, r.shoulder.z + 0.1)
@@ -66,10 +92,12 @@ func rig(r: Dictionary) -> void:
 		joints[arm] = top
 		joints[arm + 1] = top + d * r.upper
 		_h[e] = top + d * (r.upper + r.fore)
+		joints[HAND_L if e < 0 else HAND_R] = _h[e] - d * r.hand * 0.9
 		_d[e] = d
 		var leg := LEG_L if e < 0 else LEG_R
 		joints[leg] = Vector3(r.leg_gap * e, r.hip, 0)
 		joints[leg + 1] = Vector3(r.leg_gap * 1.1 * e, r.knee, 0)
+		joints[FOOT_L if e < 0 else FOOT_R] = Vector3(r.leg_gap * 1.1 * e, r.get("ankle", 0.1), 0)
 	_hr = r.hand
 
 
@@ -84,6 +112,7 @@ func limbs(arm: Array, arm_c: Color, leg: Array, leg_c: Color, ankle: float) -> 
 			s.ball(joints[a].lerp(elbow, 0.5) + Vector3(0, 0, -arm[0] * 0.25), Vector3.ONE * arm[4], arm_c, a)
 		var l := LEG_L if e < 0 else LEG_R
 		var knee := joints[l + 1]
+		joints[FOOT_L if e < 0 else FOOT_R].y = ankle
 		s.cone(joints[l], knee, leg[0], leg[1], leg_c, l)
 		s.cone(knee, Vector3(knee.x, ankle, 0.0), leg[1], leg[2], leg_c, l + 1)
 
@@ -91,7 +120,7 @@ func limbs(arm: Array, arm_c: Color, leg: Array, leg_c: Color, ankle: float) -> 
 ## A hand at the end of an arm: a fist around a handle running along Z, or open claws.
 func hand(e: float, color: Color, fist := true, nails := Color(0, 0, 0, 0)) -> void:
 	var r := _hr
-	var bone := FORE_L if e < 0 else FORE_R
+	var bone := HAND_L if e < 0 else HAND_R
 	var d: Vector3 = _d[e]
 	var o := Vector3(-d.y, d.x, 0) * e # outwards: the back of the hand
 	if o.x * e < 0.0:
@@ -128,7 +157,7 @@ func hands(color: Color, fist_l := true, fist_r := true, nails := Color(0, 0, 0,
 
 ## Pointed boot or bare foot.
 func shoe(e: float, y: float, w: float, length: float, color: Color, cuff: Color, curl := 0.0) -> void:
-	var l := SHIN_L if e < 0 else SHIN_R
+	var l := FOOT_L if e < 0 else FOOT_R
 	var x := joints[l].x
 	s.ball(Vector3(x, y * 0.75, w * 0.35), Vector3(w * 0.95, y * 0.8, w), color, l)
 	s.cone(Vector3(x, y * 0.62, 0), Vector3(x + e * w * 0.15, y * 0.55, -length * 0.62), w * 0.85, w * 0.72, color, l)
@@ -160,7 +189,7 @@ func grip(e: float) -> Transform3D:
 
 
 func hold(e: float) -> void:
-	k.on(FORE_L if e < 0 else FORE_R)
+	k.on(HAND_L if e < 0 else HAND_R)
 	k.xf = grip(e)
 
 
@@ -317,7 +346,7 @@ func _goblin(id: int) -> void:
 		0: # hood and two daggers
 			var hood := cloth.darkened(0.15)
 			s.blend = 0.05
-			s.part(0.013, 900)
+			s.part(0.011, 2000)
 			s.ball(Vector3(0, 0.93, 0.05), Vector3(0.292, 0.262, 0.262), hood, HEAD)
 			s.cone(Vector3(0, 1.11, 0.1), Vector3(0.05, 1.14, 0.4), 0.14, 0.02, hood, EARS, 0.08)
 			Sculpt.carve(s.ball(Vector3(0, 0.82, -0.2), Vector3(0.262, 0.25, 0.26), hood.darkened(0.3), HEAD, 0.02), false)
@@ -564,7 +593,7 @@ func _ogre(id: int) -> void:
 	s.blend = 0.08
 	s.part(0.05, 900)
 	for e in [-1.0, 1.0]: # bare feet
-		var l := SHIN_L if e < 0 else SHIN_R
+		var l := FOOT_L if e < 0 else FOOT_R
 		var x := joints[l].x
 		s.ball(Vector3(x, 0.18, -0.02), Vector3(0.28, 0.2, 0.32), skin.darkened(0.06), l)
 		for i in 3:
@@ -702,9 +731,10 @@ func _skeleton(id: int) -> void:
 		_bone(joints[l], joints[l + 1], 0.05, l, bone)
 		var ankle := Vector3(joints[l + 1].x, 0.1, 0.01)
 		_bone(joints[l + 1], ankle, 0.043, l + 1, bone)
-		s.ball(Vector3(ankle.x, 0.055, 0.03), Vector3(0.05, 0.05, 0.06), bone, l + 1)
+		var foot := FOOT_L if e < 0 else FOOT_R
+		s.ball(Vector3(ankle.x, 0.055, 0.03), Vector3(0.05, 0.05, 0.06), bone, foot)
 		for i in 3:
-			s.cone(Vector3(ankle.x, 0.06, 0), Vector3(ankle.x + (i - 1) * 0.045, 0.03, -0.17), 0.032, 0.026, bone, l + 1, 0.012)
+			s.cone(Vector3(ankle.x, 0.06, 0), Vector3(ankle.x + (i - 1) * 0.045, 0.03, -0.17), 0.032, 0.026, bone, foot, 0.012)
 		# Pelvis, collarbones, ribs
 		s.xf = Transform3D(Basis(Vector3.UP, 0.4 * e) * Basis.from_scale(Vector3(1, 1, 0.55)), Vector3(0.085 * e, 0.8, 0))
 		s.ball(Vector3.ZERO, Vector3(0.1, 0.09, 0.12), bone, ROOT)
@@ -830,10 +860,10 @@ func _zombie(id: int) -> void:
 	s.blend = 0.03
 	s.part(0.018, 700)
 	shoe(-1.0, 0.1, 0.08, 0.2, P.WOOD.darkened(0.35), Color(0, 0, 0, 0))
-	var x := joints[SHIN_R].x # one shoe is lost
-	s.ball(Vector3(x, 0.07, 0.0), Vector3(0.07, 0.065, 0.085), skin.darkened(0.08), SHIN_R)
+	var x := joints[FOOT_R].x # one shoe is lost
+	s.ball(Vector3(x, 0.07, 0.0), Vector3(0.07, 0.065, 0.085), skin.darkened(0.08), FOOT_R)
 	for i in 3:
-		s.cone(Vector3(x + (i - 1) * 0.025, 0.06, -0.05), Vector3(x + (i - 1) * 0.052, 0.035, -0.16), 0.036, 0.03, skin, SHIN_R, 0.015)
+		s.cone(Vector3(x + (i - 1) * 0.025, 0.06, -0.05), Vector3(x + (i - 1) * 0.052, 0.035, -0.16), 0.036, 0.03, skin, FOOT_R, 0.015)
 
 	var hc := Vector3(0, 1.5 if not big else 1.6, -0.03 if not big else -0.08)
 	s.blend = 0.05

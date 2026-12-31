@@ -18,7 +18,8 @@ var total_kills := 0
 var victories := 0
 var kills_by_class := PackedInt64Array()
 var mastery := {} # weapon type -> kills made with it
-var talents := {} # weapon type -> ranks, one row per specialisation
+var talents := {} # weapon type (or Talents.PAIR) -> ranks, one row per specialisation
+var swapped := {} # kinds of weapon whose two techniques trade their keys
 var blessings := {} # sum of what was chosen at each prestige
 var boons := [] # blessings on offer since the last prestige, for boon_waves finished waves
 var boon_waves := 0
@@ -28,6 +29,7 @@ var wave := 1 # the wave to fight next
 var gold := 0
 var weapons: Array = []
 var equipped: Array = [0, -1] # indices in weapons
+var offhand := -1 # held in the other hand, along with the first weapon
 var relics := {}
 var offers: Array = []
 var rerolls := 0
@@ -35,9 +37,9 @@ var run_seed := 0
 var run_kills := 0
 var level := 1
 var xp := 0.0
-var perks := {}
+var perks := {} # id -> copies of each quality
 var pending := 0 # levels gained whose perk is still to be chosen
-var choices := [] # perks on offer: kept until one is taken, so that pausing never rerolls them
+var choices := [] # perks on offer, as {id, q}: kept until one is taken, so that pausing never rerolls them
 
 var revived := 0 # times already raised from the dead without a relic
 var perk_rerolls := 0
@@ -50,6 +52,7 @@ var settings := {sens = 1.0, volume = 0.8, music = 0.5, fov = 100.0, horde = -1,
 var args := {}
 var persist := true
 var stats := {}
+var flags := {} # talents that change the way the weapon in hand fights
 var rng := RandomNumberGenerator.new()
 
 
@@ -119,21 +122,55 @@ func add_weapon(w: Dictionary) -> void:
 	while weapons.size() > BAG_SIZE:
 		var worst := -1
 		for i in weapons.size():
-			if not i in equipped and (worst < 0 or Weapons.score(weapons[i]) < Weapons.score(weapons[worst])):
+			if not i in equipped and i != offhand and (worst < 0 or Weapons.score(weapons[i]) < Weapons.score(weapons[worst])):
 				worst = i
 		drop_weapon(worst)
 
 
 func drop_weapon(index: int) -> void:
-	if index in equipped:
+	if index in equipped or index == offhand:
 		return
 	weapons.remove_at(index)
+	if offhand > index:
+		offhand -= 1
 	for s in 2:
 		if equipped[s] > index:
 			equipped[s] -= 1
 
 
+func one_handed(index: int) -> bool:
+	return index >= 0 and weapons[index].type in Weapons.ONE_HAND
+
+
+## Slots 0 and 1 are the two weapons to switch between, slot 2 the second hand of the first one.
 func equip(index: int, slot: int) -> void:
+	if slot == 2:
+		_pair(index)
+	else:
+		_equip(index, slot)
+		if not one_handed(equipped[0]):
+			offhand = -1
+	compute_stats()
+	save_game()
+	changed.emit()
+
+
+func _pair(index: int) -> void:
+	if index == offhand: # put away
+		offhand = -1
+	elif one_handed(index) and one_handed(equipped[0]):
+		if index == equipped[0]:
+			if offhand < 0:
+				return
+			equipped[0] = offhand
+		elif index == equipped[1]:
+			equipped[1] = offhand
+		offhand = index
+
+
+func _equip(index: int, slot: int) -> void:
+	if index == offhand:
+		offhand = equipped[0] if slot == 0 else -1
 	var other := 1 - slot
 	if equipped[other] == index:
 		equipped[other] = equipped[slot]
@@ -141,9 +178,6 @@ func equip(index: int, slot: int) -> void:
 	if equipped[0] < 0: # the first slot is never empty
 		equipped[0] = equipped[1]
 		equipped[1] = -1
-	compute_stats()
-	save_game()
-	changed.emit()
 
 
 func roll_offers() -> void:
@@ -238,12 +272,12 @@ func _level_up() -> void:
 
 func perk_choices() -> Array:
 	if choices.is_empty():
-		choices = Perks.roll(2 + lvl("voie"), perks, level, rng)
+		choices = Perks.roll(2 + lvl("voie"), perks, level, stats.chance, rng)
 	return choices
 
 
-func take_perk(id: String) -> void:
-	perks[id] = int(perks.get(id, 0)) + 1
+func take_perk(choice: Dictionary) -> void:
+	Perks.add(perks, choice.id, choice.q)
 	pending = maxi(pending - 1, 0)
 	choices = []
 	compute_stats()
@@ -278,6 +312,23 @@ func learn(type: String, branch: int, node: int) -> bool:
 	return true
 
 
+## Techniques of the weapon in a slot: the first on the right click, the second on E.
+func techs(slot: int) -> Array:
+	var k := kind(slot)
+	if not talents.has(k):
+		return []
+	var out := Talents.learned(k, talents[k])
+	if swapped.get(k, false):
+		out.reverse()
+	return out
+
+
+func swap_techs(k: String) -> void:
+	swapped[k] = not swapped.get(k, false)
+	save_game()
+	changed.emit()
+
+
 func forget(type: String) -> void:
 	talents.erase(type)
 	compute_stats()
@@ -287,7 +338,7 @@ func forget(type: String) -> void:
 
 ## Remembers the run before a wave: leaving in the middle of it brings all this back.
 func checkpoint() -> void:
-	_checkpoint = {revived = revived, perk_rerolls = perk_rerolls, gold = gold, xp = xp, level = level, perks = perks.duplicate(), pending = pending, run_kills = run_kills, relics = relics.duplicate()}
+	_checkpoint = {revived = revived, perk_rerolls = perk_rerolls, gold = gold, xp = xp, level = level, perks = perks.duplicate(true), pending = pending, run_kills = run_kills, relics = relics.duplicate()}
 
 
 func abandon_wave() -> void:
@@ -387,6 +438,7 @@ func reset_progress() -> void:
 	kills_by_class.fill(0)
 	mastery = {}
 	talents = {}
+	swapped = {}
 	blessings = {}
 	boons = []
 	boon_waves = 0
@@ -402,6 +454,7 @@ func reset_run(kept: Array) -> void:
 		w.erase("starter")
 	weapons = [Weapons.starter()] + kept
 	equipped = [0, -1]
+	offhand = -1
 	if not kept.is_empty():
 		equipped = [1, 2 if kept.size() > 1 else 0]
 	relics = {}
@@ -427,6 +480,21 @@ func weapon(slot: int) -> Dictionary:
 	return weapons[equipped[slot]] if equipped[slot] >= 0 else {}
 
 
+## Two weapons at once.
+func dual(slot: int) -> bool:
+	return slot == 0 and offhand >= 0
+
+
+## The weapon of the other hand.
+func off(slot: int) -> Dictionary:
+	return weapons[offhand] if dual(slot) else {}
+
+
+## What the masteries and talents of a slot are filed under.
+func kind(slot: int) -> String:
+	return Talents.PAIR if dual(slot) else weapon(slot).get("type", "epee")
+
+
 ## Sums soul upgrades, relics and the weapon in hand into one table of bonuses.
 func compute_stats(slot := 0) -> void:
 	var s := Stats.table()
@@ -440,8 +508,7 @@ func compute_stats(slot := 0) -> void:
 		for key in Relics.SOULS[id].get("stats", {}):
 			s[key] += Relics.SOULS[id].stats[key] * soul_levels[id]
 	for id in blessings:
-		if id != "chance":
-			s[id] += blessings[id]
+		s[id] += blessings[id]
 	for m in Relics.MILESTONES:
 		if best_wave >= m[0]:
 			for key in m[2]:
@@ -450,22 +517,37 @@ func compute_stats(slot := 0) -> void:
 	for key in Perks.PER_LEVEL:
 		s[key] += Perks.PER_LEVEL[key] * (level - 1)
 	var w := weapon(slot)
+	var second := off(slot)
+	var k := kind(slot)
+	flags = {}
+	if talents.has(k):
+		Talents.add_to(s, k, talents[k])
+		flags = Talents.flags(k, talents[k])
+	for i in 2:
+		var held := w if i == 0 else second
+		if held.is_empty():
+			continue
+		var part := 1.0 if i == 0 else Weapons.PAIR_AFFIX
+		for a in held.affixes:
+			s[a.id] += part * (a.val if a.id != "flat" else Weapons.flat_value(held, a.val) / Stats.flat_scale(wave))
+		if held.power != "":
+			s[held.power] += part * Weapons.power_level(held)
 	if not w.is_empty():
-		if talents.has(w.type):
-			Talents.add_to(s, w.type, talents[w.type])
-		for a in w.affixes:
-			s[a.id] += a.val if a.id != "flat" else Weapons.flat_value(w, a.val) / Stats.flat_scale(wave)
-		if w.power != "":
-			s[w.power] += 2.0
 		if Weapons.TYPES[w.type].get("guard", false): # short range means standing in the crowd
 			s.leech += Weapons.GUARD_LEECH
 	_overflow(s, 0 if w.is_empty() else Weapons.TYPES[w.type].element)
 	# Flat damage adds to the weapon, percentages multiply the sum: each makes the other worth more.
+	if flags.has("montagne"):
+		s.dmg += maxf(s.life, 0.0) * 0.5
 	s.base = 0.0 if w.is_empty() else Weapons.base_damage(w)
 	s.fixed = 0.0 if w.is_empty() else s.flat * Stats.flat_scale(wave) * Weapons.flat_share(w.type)
 	# Souls multiply everything found during the run instead of just adding to it.
 	s.dmg_mult = (1.0 + s.dmg / 100.0) * (1.0 + 0.12 * lvl("force"))
-	s.blow = (s.base + s.fixed) * s.dmg_mult
+	var light := 1.0 if second.is_empty() else Weapons.PAIR_BLOW
+	s.blow = (s.base + s.fixed) * s.dmg_mult * light
+	s.blows = [s.blow, s.blow]
+	if not second.is_empty():
+		s.blows[1] = (Weapons.base_damage(second) + s.flat * Stats.flat_scale(wave) * Weapons.flat_share(second.type)) * s.dmg_mult * light
 	s.max_hp = 100.0 * maxf(1.0 + s.life / 100.0, 0.25) * (1.0 + 0.12 * lvl("coeur"))
 	s.area_mult = 1.0 + s.area / 100.0
 	s.reach_mult = 1.0 + s.reach / 100.0
@@ -475,7 +557,7 @@ func compute_stats(slot := 0) -> void:
 	s.cdr_mult = 100.0 / (100.0 + s.cdr)
 	s.taken_mult = 100.0 / (100.0 + s.armor)
 	if not w.is_empty() and Weapons.TYPES[w.type].get("guard", false):
-		s.taken_mult *= Weapons.GUARD
+		s.taken_mult *= Weapons.GUARD if second.is_empty() else Weapons.PAIR_GUARD
 	stats = s
 
 
@@ -504,11 +586,11 @@ func save_game() -> void:
 	if not persist:
 		return
 	var data := {
-		version = 3, souls = souls, soul_levels = soul_levels, prestiges = prestiges, best_wave = best_wave,
+		version = 4, souls = souls, soul_levels = soul_levels, prestiges = prestiges, best_wave = best_wave,
 		total_kills = total_kills, victories = victories, kills_by_class = Array(kills_by_class),
-		wave = wave, gold = gold, weapons = weapons, equipped = equipped, relics = relics, offers = offers,
+		wave = wave, gold = gold, weapons = weapons, equipped = equipped, offhand = offhand, relics = relics, offers = offers,
 		rerolls = rerolls, run_seed = run_seed, run_kills = run_kills, settings = settings,
-		level = level, xp = xp, perks = perks, pending = pending, mastery = mastery, talents = talents,
+		level = level, xp = xp, perks = perks, pending = pending, mastery = mastery, talents = talents, swapped = swapped,
 		blessings = blessings, boons = boons, boon_waves = boon_waves, revived = revived, perk_rerolls = perk_rerolls,
 	}
 	data.merge(_checkpoint, true) # a wave left unfinished starts over
@@ -546,11 +628,17 @@ func apply_save(data: Dictionary) -> void:
 	boons = data.get("boons", []).filter(func(id): return Relics.BLESSINGS.has(id))
 	relics = data.get("relics", {})
 	xp = float(data.get("xp", 0.0))
-	perks = _known(data.get("perks", {}), Perks.LIST)
-	mastery = _known(data.get("mastery", {}), Weapons.TYPES)
+	var version := int(data.get("version", 1))
+	perks = {}
+	var had := _known(data.get("perks", {}), Perks.LIST)
+	for id in had: # before version 4, perks had no quality
+		perks[id] = had[id].map(func(n): return int(n)) if had[id] is Array else [int(had[id]), 0, 0, 0, 0]
+	mastery = _known(data.get("mastery", {}), Talents.TREES)
+	swapped = _known(data.get("swapped", {}), Talents.TREES)
 	talents = {}
-	for type in _known(data.get("talents", {}), Weapons.TYPES):
-		talents[type] = data.talents[type].map(func(branch): return branch.map(func(n): return int(n)))
+	if version >= 4: # the trees were redrawn: older points are all free to spend again
+		for type in _known(data.get("talents", {}), Talents.TREES):
+			talents[type] = data.talents[type].map(func(branch): return branch.map(func(n): return int(n)))
 	settings.merge(data.get("settings", {}), true)
 	settings.horde = int(settings.horde)
 	var kills: Array = data.get("kills_by_class", [])
@@ -569,11 +657,16 @@ func apply_save(data: Dictionary) -> void:
 			w.q = clampi(int(w.q), 0, Weapons.QUALITIES.size() - 1)
 			w.ilvl = int(w.ilvl)
 			w.affixes = w.affixes.filter(func(a): return Weapons.AFFIXES.has(a.id))
+			if version < 4: # quality counts for less and the level for more
+				w.roll = snappedf(w.roll / (1.0 + 0.12 * w.q) * (1.0 + 0.04 * w.q), 0.01)
 			list.append(w)
 	if not list.is_empty():
 		weapons = list
 		var e: Array = data.get("equipped", [0, -1])
 		equipped = [clampi(int(e[0]), 0, list.size() - 1), clampi(int(e[1]), -1, list.size() - 1)]
+		offhand = clampi(int(data.get("offhand", -1)), -1, list.size() - 1)
+		if offhand in equipped or not one_handed(offhand) or not one_handed(equipped[0]):
+			offhand = -1
 	offers = data.get("offers", []).filter(func(o): return Relics.LIST.has(o.id))
 	if offers.is_empty():
 		roll_offers()
@@ -600,6 +693,10 @@ static func num(n: float) -> String:
 
 
 static func short(n: float) -> String:
+	if n >= 1e12:
+		return ("%.1f B" % (n / 1e12)).replace(".", ",")
+	if n >= 1e9:
+		return ("%.1f Md" % (n / 1e9)).replace(".", ",")
 	if n >= 1e6:
 		return ("%.1f M" % (n / 1e6)).replace(".", ",")
 	if n >= 1e4:

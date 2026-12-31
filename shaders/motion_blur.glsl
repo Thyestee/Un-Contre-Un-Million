@@ -32,7 +32,8 @@ void main() {
 		vec2 before = vec2(q.x / (-q.z * pc.lens.x), -q.y / (-q.z * pc.lens.y)) * 0.5 + 0.5;
 		vec2 v = before - uv;
 		float l = length(v * vec2(pc.size.x / pc.size.y, 1.0));
-		v *= min(1.0, pc.limit / max(l, 1e-5));
+		// A whole creature is only a few pixels wide over there: never smear it away.
+		v *= min(1.0, pc.limit * mix(1.0, 0.22, smoothstep(5.0, 28.0, z)) / max(l, 1e-5));
 		float jitter = fract(52.9829189 * fract(dot(vec2(at), vec2(0.06711056, 0.00583715)))) - 0.5;
 		float n = 1.0;
 		for (int i = 0; i < 8; i++) {

@@ -29,6 +29,7 @@ const TEXT := {
 	revive = "Vous relève %s fois par expédition",
 	dash = "+%s esquive en réserve",
 	xp = "+%s %% expérience",
+	chance = "+%s %% de chance (qualité des perks)",
 	exec = "Achève les ennemis sous %s %% de vie",
 	frenzy = "Tuer : +%s %% vitesse d'attaque pendant 3 s",
 	rage = "+%s %% dégâts sous la moitié de votre vie",
@@ -42,19 +43,7 @@ const TEXT := {
 	pierce = "Les tirs traversent %s ennemi de plus",
 	shots = "+%s projectile par tir",
 	chain = "+%s rebond d'éclair",
-	perfect = "Une attaque sur quatre : dégâts doublés et +100 %% de critique",
-	whirl = "Le Tourbillon dure deux fois plus longtemps",
-	axes = "Le Lancer boomerang envoie trois haches",
-	aftershock = "Le Séisme est suivi de deux répliques",
-	fracture = "Chaque coup ouvre une faille devant vous",
 	unmoved = "Ni recul ni ralentissement",
-	chargeblast = "La Charge se termine par une explosion",
-	sweep = "Un coup sur trois balaie tout autour de vous",
-	deluge = "La Pluie de flèches dure deux fois plus longtemps",
-	boltblast = "Les carreaux explosent à l'impact",
-	meteors = "Le Météore tombe trois fois",
-	novatwice = "La Nova de glace frappe deux fois",
-	tempest = "La Tempête frappe deux fois plus",
 	vsburn = "+%s %% dégâts aux ennemis en feu",
 	vsfrost = "+%s %% dégâts aux ennemis gelés",
 	vgreen = "+%s %% dégâts aux gobelins et aux orcs",
@@ -70,10 +59,14 @@ const TEXT := {
 	stomp = "Retomber d'un saut fait trembler le sol (dégâts ×%s)",
 	gold = "+%s %% d'or par ennemi tué",
 	goldwave = "Vague terminée : prime de %s %% de ses ennemis en or",
-	greed = "+%s %% dégâts par zéro de votre fortune (10, 100, 1 000…)",
+	greed = "+%s %% dégâts par zéro de votre fortune (10, 100, 1000…)",
 	wisp = "Tous les 20 ennemis tués, un feu follet frappe (+%s)",
 	harvest = "+%s %% dégâts par vague terminée de l'expédition",
 }
+
+
+## Counted one by one: a better copy of a perk gives no more of these.
+const WHOLE := ["jump", "dash", "revive", "shots", "unmoved"]
 
 
 ## Flat damage found during a run grows as weapons do, or it would be worth nothing after ten waves.

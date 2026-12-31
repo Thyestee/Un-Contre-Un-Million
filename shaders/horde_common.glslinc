@@ -5,7 +5,7 @@ struct Enemy {
 	vec4 s; // state, time in state, cooldown, seed
 	vec4 m; // hit flash (above 1: electrified), last hit id, walk phase, time left covered in frost
 	vec4 e; // slow time, burn time, burn dps, second-last hit id
-	vec4 x; // locked direction xz, counter, extra lives
+	vec4 x; // locked direction xz, counter, extra lives (the dead: direction of the fall, way of falling, how long they lie there)
 };
 struct Shape {
 	vec4 a; // position, type (0 sphere, 1 cone, 2 line)

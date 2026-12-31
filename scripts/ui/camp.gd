@@ -83,7 +83,7 @@ func show_camp(which := -1) -> void:
 	_found = []
 	if after_run:
 		purse = 0
-	_mastery = G.weapon(0).type
+	_mastery = G.kind(0)
 	_open(which if which >= 0 else tab)
 
 
@@ -105,7 +105,7 @@ func refresh() -> void:
 	else:
 		_go.text = "Le million est vaincu ! Passez par l'autel"
 		_go.disabled = true
-	var ready := Weapons.TYPES.keys().filter(func(t): return G.talent_points(t) > 0).size()
+	var ready := Talents.TREES.keys().filter(func(t): return G.talent_points(t) > 0).size()
 	_tabs[3].text = TABS[3] + ("  +%d" % ready if ready > 0 else "")
 	for k in _tabs.size():
 		_tabs[k].set_pressed_no_signal(k == tab)
@@ -165,7 +165,14 @@ func _merchant() -> void:
 		flow.add_child(_chip("%s %s %d/%d" % [th.icon, th.name, begun[id], 3 if begun[id] < 3 else 6], "À 3 perks : %s\nÀ 6 perks : %s" % [Stats.describe(th.three), Stats.describe(th.six)], th.color if begun[id] >= 3 else UiKit.MUTED.darkened(0.3)))
 	for id in G.perks:
 		var k: Dictionary = Perks.LIST[id]
-		flow.add_child(_chip("%s %s ×%d" % [k.icon, k.name, G.perks[id]], "Perk %s : %s" % [Perks.THEMES[k.theme].name, Stats.describe(k.stats)], Weapons.QUALITIES[k.q].color))
+		var best := 0
+		var copies := []
+		for q in Perks.QUALITIES.size():
+			if G.perks[id][q] > 0:
+				best = q
+				copies.append("%d × %s" % [G.perks[id][q], Perks.QUALITIES[q].name.to_lower()])
+		var tip := "Perk %s : %s" % [Perks.THEMES[k.theme].name, Stats.describe(Perks.total(G.perks, id))]
+		flow.add_child(_chip("%s %s ×%d" % [k.icon, k.name, Perks.count(G.perks, id)], tip + ("\n" + ", ".join(copies) if Perks.stacks(id) else ""), Perks.QUALITIES[best].color))
 	if G.relics.is_empty() and G.perks.is_empty():
 		flow.add_child(UiKit.label("Aucune pour l'instant.", 18, UiKit.MUTED))
 	for id in G.relics:
@@ -277,15 +284,20 @@ func _gamble(chest: int, n: int) -> void:
 func _owned_card(w: Dictionary) -> Control:
 	var i := G.weapons.find(w)
 	var v := UiKit.vbox(4)
-	v.add_child(UiKit.weapon_card(w, 262))
+	v.add_child(UiKit.weapon_card(w, 282))
 	var row := UiKit.hbox(4)
 	v.add_child(row)
-	for s in 2:
-		var on: bool = G.equipped[s] == i
-		var b := UiKit.button("Équipée %d" % (s + 1) if on else "Main %d" % (s + 1), func(): G.equip(G.weapons.find(w), s), UiKit.GREEN.darkened(0.25) if on else Color("5b4a78"), 15)
+	for s in 3 if G.one_handed(i) else 2:
+		var on: bool = (G.equipped[s] if s < 2 else G.offhand) == i
+		var b := UiKit.button(["Arme 1", "Arme 2", "2ᵉ main"][s], func(): G.equip(G.weapons.find(w), s), UiKit.GREEN.darkened(0.25) if on else Color("5b4a78"), 15)
 		b.size_flags_horizontal = SIZE_EXPAND_FILL
+		if s == 2:
+			b.tooltip_text = "Tenue dans l'autre main avec l'arme 1 : les deux frappent tour à tour."
+			b.disabled = not G.one_handed(G.equipped[0]) or (G.equipped[0] == i and G.offhand < 0)
+			if not G.one_handed(G.equipped[0]):
+				b.tooltip_text = "L'arme 1 doit être une épée, une hache ou un marteau."
 		row.add_child(b)
-	if not i in G.equipped:
+	if not i in G.equipped and i != G.offhand:
 		row.add_child(UiKit.button("Jeter", func():
 			G.drop_weapon(G.weapons.find(w))
 			G.save_game()
@@ -304,8 +316,10 @@ func _arsenal() -> void:
 	h.add_child(_scroll(flow))
 	var sorted := G.weapons.duplicate()
 	sorted.sort_custom(func(a, b):
-		var ea: bool = G.weapons.find(a) in G.equipped
-		var eb: bool = G.weapons.find(b) in G.equipped
+		var ia := G.weapons.find(a)
+		var ib := G.weapons.find(b)
+		var ea: bool = ia in G.equipped or ia == G.offhand
+		var eb: bool = ib in G.equipped or ib == G.offhand
 		return ea if ea != eb else Weapons.score(a) > Weapons.score(b))
 	for w in sorted:
 		flow.add_child(_owned_card(w))
@@ -313,15 +327,18 @@ func _arsenal() -> void:
 	side.custom_minimum_size = Vector2(300, 0)
 	h.add_child(side)
 	side.add_child(UiKit.label("Caractéristiques", 26, UiKit.PAPER, true))
-	side.add_child(UiKit.label("avec l'arme de la main 1", 14, UiKit.MUTED))
+	side.add_child(UiKit.label("avec deux armes en main" if G.dual(0) else "avec l'arme 1", 14, UiKit.MUTED))
 	G.compute_stats(0)
 	var s: Dictionary = G.stats
 	var w0 := G.weapon(0)
+	var pace: float = Weapons.TYPES[w0.type].rate
+	if G.dual(0):
+		pace = (pace + Weapons.TYPES[G.off(0).type].rate) * 0.5 * Weapons.PAIR_RATE
 	for line in [
-		["Dégâts par coup", G.num(s.blow)],
-		["  arme + dégâts fixes", "%s + %s" % [G.num(s.base), G.num(s.fixed)]],
+		["Dégâts par coup", G.short(s.blow) if not G.dual(0) else "%s / %s" % [G.short(s.blows[0]), G.short(s.blows[1])]],
+		["  arme + dégâts fixes", "%s + %s" % [G.short(s.base), G.short(s.fixed)]],
 		["  bonus en %", "+%d %%" % ((s.dmg_mult - 1.0) * 100.0)],
-		["Coups par seconde", ("%.2f" % (Weapons.TYPES[w0.type].rate * s.speed_mult)).replace(".", ",")],
+		["Coups par seconde", ("%.2f" % (pace * s.speed_mult)).replace(".", ",")],
 		["Critique", "%d %%, ×%s" % [s.crit, ("%.2f" % (1.0 + s.critd / 100.0)).replace(".", ",")]],
 		["Supercritique", "%d %%, ×%s" % [s.overcrit, ("%.2f" % pow(1.0 + s.critd / 100.0, 2.0)).replace(".", ",")]],
 		["Taille des attaques", "×%s" % ("%.2f" % s.area_mult).replace(".", ",")],
@@ -334,6 +351,7 @@ func _arsenal() -> void:
 		["Recharge", "-%d %%" % ((1.0 - s.cdr_mult) * 100.0)],
 		["Embraser / geler", "%d %% / %d %%" % [s.burn, s.frost]],
 		["Foudroyer / exploser", "%d %% / %d %%" % [s.shock, s.boom]],
+		["Chance (perks)", "+%d %%" % s.chance],
 	]:
 		var row := UiKit.hbox()
 		row.add_child(UiKit.label(line[0], 16, UiKit.MUTED))
@@ -347,14 +365,14 @@ func _arsenal() -> void:
 func _masteries() -> void:
 	var h := UiKit.hbox(18)
 	_page.add_child(h)
-	var list := UiKit.vbox(6)
-	list.custom_minimum_size = Vector2(290, 0)
+	var list := UiKit.vbox(5)
+	list.custom_minimum_size = Vector2(270, 0)
 	h.add_child(list)
-	for type in Weapons.TYPES:
+	for type in Talents.TREES:
 		var on: bool = type == _mastery
 		var b := Button.new()
 		b.focus_mode = FOCUS_NONE
-		b.custom_minimum_size = Vector2(0, 58)
+		b.custom_minimum_size = Vector2(0, 53)
 		for state in ["normal", "hover", "pressed"]:
 			b.add_theme_stylebox_override(state, UiKit.box(UiKit.PANEL_2 if not on else UiKit.PANEL_2.lerp(UiKit.GOLD, 0.2), UiKit.GOLD if on else UiKit.INK, 3, 10, 12))
 		var v := UiKit.vbox(3)
@@ -364,7 +382,7 @@ func _masteries() -> void:
 		var row := UiKit.hbox(6)
 		row.mouse_filter = MOUSE_FILTER_IGNORE
 		v.add_child(row)
-		row.add_child(UiKit.label(Weapons.TYPES[type].name, 17, UiKit.GOLD if on else UiKit.PAPER))
+		row.add_child(UiKit.label(Talents.label(type), 17, UiKit.GOLD if on else UiKit.PAPER))
 		row.add_child(UiKit.spacer())
 		var pts := G.talent_points(type)
 		if pts > 0:
@@ -384,14 +402,28 @@ func _masteries() -> void:
 	var level := G.mastery_level(_mastery)
 	var tree: Array = G.talents.get(_mastery, Talents.blank())
 	var points := G.talent_points(_mastery)
+	side.add_theme_constant_override("separation", 5)
 	var top := UiKit.hbox(14)
 	side.add_child(top)
-	top.add_child(UiKit.label("%s, maîtrise %d / %d" % [Weapons.TYPES[_mastery].name, level, Talents.MAX_LEVEL], 27, UiKit.PAPER, true))
+	top.add_child(UiKit.label("%s, maîtrise %d / %d" % [Talents.label(_mastery), level, Talents.MAX_LEVEL], 27, UiKit.PAPER, true))
 	top.add_child(UiKit.label("%d point%s à placer" % [points, "s" if points > 1 else ""], 20, UiKit.GREEN if points > 0 else UiKit.MUTED))
 	top.add_child(UiKit.spacer())
 	if Talents.spent(tree) > 0:
 		top.add_child(UiKit.button("Tout reprendre", func(): G.forget(_mastery), Color("7a3b3b"), 15))
-	side.add_child(UiKit.label("Tuez avec ce type d'arme pour progresser : un point par niveau, conservé après le prestige.  %s ennemis tués." % G.num(kills), 15, UiKit.MUTED))
+	var how := "Tuez en tenant une épée, une hache ou un marteau dans chaque main (Arsenal, « 2ᵉ main »)." if _mastery == Talents.PAIR else "Tuez avec ce type d'arme."
+	side.add_child(UiKit.label("%s Un point par niveau, conservé après le prestige.  %s ennemis tués." % [how, G.num(kills)], 14, UiKit.MUTED))
+	var known := Talents.learned(_mastery, tree)
+	if G.swapped.get(_mastery, false):
+		known.reverse()
+	var keys := UiKit.hbox(12)
+	side.add_child(keys)
+	keys.add_child(UiKit.label("Techniques %d / %d" % [known.size(), Techniques.MAX], 17, UiKit.SOUL if not known.is_empty() else UiKit.MUTED))
+	for i in known.size():
+		keys.add_child(UiKit.label("%s : %s" % [["Clic droit", Menu._key(KEY_E)][i], Techniques.LIST[known[i]].name], 17))
+	if known.is_empty():
+		keys.add_child(UiKit.label("Le premier point d'une voie apprend sa technique. Deux voies au plus.", 15, UiKit.MUTED))
+	elif known.size() == 2:
+		keys.add_child(UiKit.button("Échanger", func(): G.swap_techs(_mastery), Color("5b4a78"), 13))
 	var row := UiKit.hbox(12)
 	side.add_child(_scroll(row))
 	for b in 3:
@@ -413,7 +445,7 @@ func _branch(tree: Array, b: int, points: int) -> Control:
 	head.add_child(UiKit.label(branch.icon, 20))
 	head.add_child(UiKit.label(branch.name, 23, color.lightened(0.2), true))
 	v.add_child(head)
-	for n in 5:
+	for n in Talents.NODES:
 		var node: Array = branch.nodes[n]
 		var rank: int = tree[b][n]
 		var open := Talents.open(tree, b, n)
@@ -422,33 +454,43 @@ func _branch(tree: Array, b: int, points: int) -> Control:
 		if n > 0:
 			var link := ColorRect.new()
 			link.color = color if open else Color("4a4358")
-			link.custom_minimum_size = Vector2(4, 8)
+			link.custom_minimum_size = Vector2(4, 2)
 			link.size_flags_horizontal = SIZE_SHRINK_CENTER
 			v.add_child(link)
 		var btn := Button.new()
 		btn.focus_mode = FOCUS_NONE
 		btn.disabled = not can
-		btn.custom_minimum_size = Vector2(0, 74)
+		btn.custom_minimum_size = Vector2(0, 64 if node[1] == 1 else 45)
 		var fill := UiKit.PANEL_2.lerp(color, 0.32 if full else 0.16 if rank > 0 else 0.0)
 		var edge := UiKit.GOLD if full else color if rank > 0 or can else UiKit.INK
 		for state in ["normal", "disabled", "pressed"]:
 			btn.add_theme_stylebox_override(state, UiKit.box(fill, edge, 3, 10, 10))
 		btn.add_theme_stylebox_override("hover", UiKit.box(fill.lightened(0.12), UiKit.PAPER, 3, 10, 10))
 		var box := UiKit.vbox(0)
-		box.set_anchors_and_offsets_preset(PRESET_FULL_RECT, PRESET_MODE_MINSIZE, 8)
+		box.set_anchors_and_offsets_preset(PRESET_FULL_RECT, PRESET_MODE_MINSIZE, 6)
+		box.offset_top = 3
 		box.mouse_filter = MOUSE_FILTER_IGNORE
 		btn.add_child(box)
 		var line := UiKit.hbox(4)
 		line.mouse_filter = MOUSE_FILTER_IGNORE
 		box.add_child(line)
-		line.add_child(UiKit.label(("★ " if node[1] == 1 else "") + node[0], 17, UiKit.PAPER if open else UiKit.MUTED))
+		line.add_child(UiKit.label(("⚔ " if n == 0 else "★ " if node[1] == 1 else "") + Talents.node_name(_mastery, b, n), 16, UiKit.PAPER if open else UiKit.MUTED))
 		line.add_child(UiKit.spacer())
 		line.add_child(UiKit.label("%d / %d" % [rank, node[1]], 16, UiKit.GOLD if full else UiKit.PAPER if open else UiKit.MUTED))
-		var text := Stats.describe(node[2]) + (" par rang" if node[1] > 1 else "")
-		if not open:
-			text = "Placez %d points dans cette voie" % (Talents.PER_TIER * n)
-		var d := UiKit.label(text, 14, UiKit.MUTED if not open else UiKit.PAPER.darkened(0.12))
+		var d_tip := ""
+		var text := Talents.node_text(_mastery, b, n)
+		if n == 0:
+			text += ".  %s s de recharge." % str(Techniques.LIST[node[3]].cd).trim_suffix(".0")
+			if not open:
+				text = "Deux techniques au plus par arme : cette voie reste fermée."
+		elif not open:
+			d_tip = text
+			text = "Apprenez d'abord la technique" if tree[b][0] == 0 else "%d points dans cette voie" % Talents.NEED[n]
+			if n % 2 == 0: # what it does matters for the choice
+				text = "(%s)  %s" % [text, d_tip]
+		var d := UiKit.label(text, 13, UiKit.MUTED if not open else UiKit.PAPER.darkened(0.12))
 		d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		d.add_theme_constant_override("line_spacing", 0)
 		box.add_child(d)
 		btn.pressed.connect(func(): Sfx.play("reveal" if G.learn(_mastery, b, n) else "nope"))
 		v.add_child(btn)

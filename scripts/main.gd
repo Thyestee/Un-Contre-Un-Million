@@ -100,7 +100,7 @@ func _ready() -> void:
 		_to_title())
 	G.changed.connect(player.refresh_weapon)
 	G.mastered.connect(func(type: String, level: int):
-		hud.note("Maîtrise %s : niveau %d, un point de talent" % [Weapons.TYPES[type].name, level])
+		hud.note("Maîtrise %s : niveau %d, un point de talent" % [Talents.label(type), level])
 		Sfx.play("reveal", 0.8, -8.0))
 	_apply_settings()
 
@@ -163,14 +163,16 @@ func _simulate(souls: int) -> void:
 	for w in range(1, target + 1):
 		G.wave = w
 		if w > 1:
-			G.gain_kills(Waves.count(w - 1), G.weapon(0).type)
+			G.gain_kills(Waves.count(w - 1), G.kind(0))
 			while G.pending > 0:
 				G.take_perk(G.perk_choices().pick_random())
 		G.rerolls = 0
 		G.roll_offers()
 		Autoplay.shop()
 	var arm := G.weapon(0)
-	print("[sim] vague %d : %s (%s, niv. %d), %.0f dégâts, zone x%.2f, vitesse x%.2f, vie %d, reliques %s" % [target, arm.name, arm.type, arm.ilvl, Weapons.base_damage(arm) * G.stats.dmg_mult, G.stats.area_mult, G.stats.speed_mult, G.stats.max_hp, G.relics])
+	if G.dual(0):
+		print("[sim] deuxième main : ", G.off(0).name)
+	print("[sim] vague %d : %s (%s, niv. %d), %s dégâts, zone x%.2f, vitesse x%.2f, vie %d, reliques %s" % [target, arm.name, arm.type, arm.ilvl, G.short(G.stats.blow), G.stats.area_mult, G.stats.speed_mult, G.stats.max_hp, G.relics])
 
 
 ## Where the next wave is fought.
@@ -330,7 +332,7 @@ func _swap_horde() -> void:
 
 func _on_killed(n: int) -> void:
 	if state == State.WAVE or state == State.OVER:
-		G.gain_kills(n, player.weapon().type)
+		G.gain_kills(n, G.kind(player.slot))
 		player.on_kills(n)
 
 
@@ -427,9 +429,9 @@ func _level_up() -> void:
 	get_tree().paused = true
 	_mouse(false)
 	Sfx.play("level")
-	menu.level_up(G.perk_choices(), func(id: String):
-		var theme: String = Perks.LIST[id].theme
-		G.take_perk(id)
+	menu.level_up(G.perk_choices(), func(choice: Dictionary):
+		var theme: String = Perks.LIST[choice.id].theme
+		G.take_perk(choice)
 		var n := int(Perks.themes(G.perks)[theme])
 		if n in [3, 6]:
 			hud.note("%s %s : %s" % ["Affinité" if n == 3 else "Maîtrise", Perks.THEMES[theme].name, Stats.describe(Perks.THEMES[theme].three if n == 3 else Perks.THEMES[theme].six)])

@@ -102,7 +102,7 @@ func controls(back: Callable) -> void:
 	_box.add_child(grid)
 	for r in [
 		["%s %s %s %s" % [_key(KEY_W), _key(KEY_A), _key(KEY_S), _key(KEY_D)], "Se déplacer"], ["Souris", "Viser"], ["Clic gauche (maintenir)", "Attaquer"],
-		["Clic droit", "Technique de l'arme (maintenir pour voir la zone au sol)"], ["Maj", "Esquive (invulnérable)"], ["Espace", "Sauter (évite les ondes de choc)"],
+		["Clic droit, %s" % _key(KEY_E), "Techniques apprises (maintenir pour voir la zone au sol)"], ["Maj", "Esquive (invulnérable)"], ["Espace", "Sauter (évite les ondes de choc)"],
 		["%s, molette, 1, 2" % _key(KEY_Q), "Changer d'arme"], ["Tab", "Campement, entre deux vagues"], ["Entrée", "Lancer la vague"], ["Échap", "Pause"]]:
 		grid.add_child(UiKit.label(r[0], 20, UiKit.GOLD))
 		grid.add_child(UiKit.label(r[1], 20))
@@ -202,12 +202,14 @@ func level_up(choices: Array, done: Callable, again := Callable()) -> void:
 	_box.add_child(row)
 	_picks = []
 	for i in choices.size():
-		var id: String = choices[i]
+		var id: String = choices[i].id
+		var grade: int = choices[i].q
 		var p: Dictionary = Perks.LIST[id]
-		var q: Dictionary = Weapons.QUALITIES[p.q]
+		var alone := not Perks.stacks(id)
+		var q: Dictionary = Perks.QUALITIES[-1 if alone else grade]
 		var b := Button.new()
 		b.focus_mode = FOCUS_NONE
-		b.custom_minimum_size = Vector2(300, 400)
+		b.custom_minimum_size = Vector2(300, 440)
 		b.add_theme_stylebox_override("normal", UiKit.card(q.color))
 		b.add_theme_stylebox_override("hover", UiKit.card(q.color, true))
 		b.add_theme_stylebox_override("pressed", UiKit.card(q.color, true))
@@ -215,14 +217,14 @@ func level_up(choices: Array, done: Callable, again := Callable()) -> void:
 		v.set_anchors_and_offsets_preset(PRESET_FULL_RECT, PRESET_MODE_MINSIZE, 18)
 		v.mouse_filter = MOUSE_FILTER_IGNORE
 		b.add_child(v)
-		var owned := int(G.perks.get(id, 0))
+		var owned := Perks.count(G.perks, id)
 		var most: int = p.get("max", 0)
-		var note := q.name as String
+		var note: String = "Sans pareil" if alone else q.name + (" · effets ×%s" % str(q.mult).replace(".", ",") if grade > 0 else "")
 		if owned > 0:
 			note += " · déjà ×%d" % owned
 		if most > 0:
 			note += " · max. %d" % most
-		for l in [UiKit.label(p.icon, 60), UiKit.label(p.name, 27, q.color.lightened(0.15), true), UiKit.label(note, 14, UiKit.MUTED), _theme_line(p.theme, int(begun.get(p.theme, 0))), UiKit.label(Stats.describe(p.stats, 1.0, "\n"), 18)]:
+		for l in [UiKit.label(p.icon, 60), UiKit.label(p.name, 27, q.color.lightened(0.15), true), UiKit.label(note, 16, q.color), _theme_line(p.theme, int(begun.get(p.theme, 0))), UiKit.label(Stats.describe(Perks.bonus(id, grade), 1.0, "\n"), 18)]:
 			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			l.mouse_filter = MOUSE_FILTER_IGNORE
@@ -234,11 +236,13 @@ func level_up(choices: Array, done: Callable, again := Callable()) -> void:
 		v.add_child(key)
 		var pick := func():
 			_picks = []
-			Sfx.play("reveal", 1.0 + 0.1 * p.q)
-			done.call(id)
+			Sfx.play("jackpot" if grade >= 3 else "reveal", 1.0 + 0.1 * grade)
+			done.call(choices[i])
 		b.pressed.connect(pick)
 		_picks.append(pick)
 		row.add_child(b)
+	var odds := Perks.odds(G.stats.chance)
+	_line("Chance +%d %% :  %s" % [G.stats.chance, "   ".join(range(1, odds.size()).map(func(k): return "%s %s %%" % [Perks.QUALITIES[k].name.to_lower(), ("%.1f" % (odds[k] * 100.0)).replace(".", ",")]))], 15, UiKit.MUTED, false)
 	if again.is_valid() and G.perk_rerolls > 0:
 		_button("Second avis : relancer (%d)" % G.perk_rerolls, again, UiKit.SOUL.darkened(0.25), 20)
 	if G.pending > 1:

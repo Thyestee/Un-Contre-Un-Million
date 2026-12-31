@@ -21,6 +21,9 @@ int st;
 float dt, T, dur, dist, spd;
 vec2 dir, perp, want;
 bool face_player;
+vec2 blow; // direction and strength of the last hit
+float overkill = 0.0;
+bool squeeze = false;
 bool walled; // something stands between this one and the player
 
 void go(int next) { st = next; E.s.y = 0.0; }
@@ -30,6 +33,15 @@ void die(bool counted_pos) {
 	atomicAdd(o[O_KILLED], 1u);
 	atomicAdd(o[O_KILLS + pc.cls], 1u);
 	go(DYING);
+	// Thrown by the blow, harder when it was far more than needed.
+	float force = (1.0 + 2.2 * rnd()) * (1.0 + min(overkill, 2.0)) * (1.0 - D.c.y * 0.75);
+	E.v.xz = E.v.xz * 0.6 + blow * force;
+	E.v.y = max(E.v.y, 0.0) * 0.5 + (0.8 + 1.8 * rnd()) * (1.0 + min(overkill, 2.0)) * (1.0 - D.c.y * 0.75);
+	float r = rnd();
+	E.x.xy = blow;
+	E.x.z = overkill > 0.8 && r < 0.6 ? (r < 0.35 ? 3.0 : 2.0) : r < 0.42 ? 0.0 : r < 0.64 ? 1.0 : r < 0.78 ? 2.0 : 4.0;
+	if (D.c.y > 0.7) E.x.z = r < 0.5 ? 0.0 : r < 0.8 ? 1.0 : 4.0; // ogres are too heavy to spin
+	E.x.w = o[O_SPAWNED + pc.cls] < o[O_TARGET + pc.cls] ? 0.85 : 2.0; // bodies make room for the next ones
 	if (counted_pos) hit_event(E.p.xyz + vec3(0.0, D.a.w * 0.5, 0.0), 0.0, 2.0, float(pc.cls));
 	if (CLS == BLOATED) { // a dead Gonflé always leaves its gas behind
 		spawn_gas(E.p.xyz, 4.0, D.b.x * 0.4, D.c.z * 0.75);
@@ -87,15 +99,10 @@ void on_move() {
 	if (walled) { // first come into view, then fight
 		want = way() * spd;
 		face_player = false;
-		// Wedged against a wall for too long, out of sight: hop further along the way.
-		if (distance(E.p.xz, E.x.xy) > 1.2 || E.x.z > T) { E.x.xy = E.p.xz; E.x.z = T; }
-		else if (T - E.x.z > 6.0) {
-			E.x.z = T;
-			for (int k = 0; k < 4 && sdf(E.p.xz) < D.a.z + 0.7; k++) {
-				vec2 q = E.p.xz + way() * 2.0;
-				E.p.xz = q;
-			}
-		}
+		// Wedged against a wall for too long: squeeze through, walking, for a second or two.
+		if (E.x.z > T) squeeze = true;
+		else if (distance(E.p.xz, E.x.xy) > 1.2 || E.x.z < T - 20.0) { E.x.xy = E.p.xz; E.x.z = T; }
+		else if (T - E.x.z > 6.0) { E.x.z = T + 1.6; squeeze = true; }
 		return;
 	}
 	bool rdy = E.s.z <= 0.0;
@@ -305,6 +312,8 @@ void take_hits() {
 			dmg *= 0.15;
 		}
 		E.v.w -= dmg;
+		blow = away;
+		overkill = max(overkill, -E.v.w / (D.a.x * P.mult.x));
 		if (E.v.w < P.mult.w * D.a.x * P.mult.x) E.v.w = 0.0; // finished off
 		int el = int(s.c.w);
 		E.m.x = (el & 8) != 0 ? 2.0 : max(E.m.x, 1.0);
@@ -325,10 +334,17 @@ void take_hits() {
 // Every enemy also owns a ground decal: its contact shadow, or the warning of its attack.
 void write_out(uint li, uint i, float sc, float prog, float fx) {
 	float c = cos(E.p.w) * sc, s = sin(E.p.w) * sc;
+	float gait = E.m.z;
+	if (st == DYING) { // the direction of the fall, seen from the body
+		vec2 l = vec2(cos(E.p.w) * E.x.x - sin(E.p.w) * E.x.y, sin(E.p.w) * E.x.x + cos(E.p.w) * E.x.y);
+		if (E.x.z > 3.5) l = vec2(l.x * 0.4, -1.0);
+		gait = E.x.z + clamp(fract(atan(l.x, l.y) / 6.2831853 + 1.0), 0.0, 0.998);
+	}
 	float data[16] = float[16](c, 0.0, s, E.p.x, 0.0, sc, 0.0, E.p.y, -s, 0.0, c, E.p.z,
-		E.m.z, float(st) + clamp(prog, 0.0, 0.99), fx, E.s.w);
+		gait, float(st) + clamp(prog, 0.0, 0.99), fx, E.s.w);
 	bool detailed = false;
-	if (sc > 0.0 && dist < uintBitsToFloat(o[O_NEAR_R + pc.cls])) {
+	// The dead leave the detailed models to the living, unless they fall at our feet.
+	if (sc > 0.0 && dist < uintBitsToFloat(o[O_NEAR_R + pc.cls]) * (st == DYING ? 0.6 : 1.0)) {
 		uint n = atomicAdd(o[O_NEAR_N + pc.cls], 1u);
 		if (n < pc.near_cap) {
 			detailed = true;
@@ -340,7 +356,7 @@ void write_out(uint li, uint i, float sc, float prog, float fx) {
 	float tele = D.c.w;
 	bool warn = st == WINDUP && tele != 0.0;
 	bool line = warn && tele < 0.0;
-	float r = sc <= 0.0 ? 0.0 : warn && !line ? tele : D.a.z * 1.5 * (st == DYING ? 1.0 - clamp(prog, 0.0, 1.0) : 1.0);
+	float r = sc <= 0.0 ? 0.0 : warn && !line ? tele : D.a.z * 1.5 * (st == DYING ? 1.0 - smoothstep(0.75, 1.0, prog) : st == SPAWN ? smoothstep(0.15, 0.9, prog) : 1.0);
 	float along = line ? -tele : r, across = line ? 1.5 : r;
 	vec2 mid = E.p.xz;
 	c = cos(E.p.w); s = sin(E.p.w);
@@ -410,6 +426,7 @@ void main() {
 	want = vec2(0.0);
 	face_player = true;
 	dur = 1.0;
+	blow = -dir;
 
 	walled = P.pvel.w > 0.5 && dist > 1.0 && wall_between();
 
@@ -459,14 +476,14 @@ void main() {
 	case SPECIAL: on_special(); break;
 	case STUN: dur = CLS == RAM ? 2.2 : 1.2; face_player = false; if (E.s.y > dur) go(MOVE); break;
 	case REVIVE: dur = 2.4; face_player = false; if (E.s.y > dur) { fx_event(E.p.xyz, 1.8, 5.0); go(MOVE); } break;
-	case DYING: dur = 0.8; face_player = false; if (E.s.y > dur) st = DEAD; break;
+	case DYING: dur = max(E.x.w, 0.5); face_player = false; if (E.s.y > dur) st = DEAD; break;
 	}
 
 	// Along a wall rather than into it
 	float room = sdf(E.p.xz) - D.a.z;
 	vec2 out_ = room < 0.7 ? away_from_wall(E.p.xz) : vec2(0.0);
 	float into = -dot(want, out_);
-	if (into > 0.0 && st != DASH) {
+	if (into > 0.0 && st != DASH && !squeeze) {
 		float speed = length(want);
 		want += out_ * into * (1.0 - clamp(room, 0.0, 0.7));
 		want *= min(speed / max(length(want), 0.01), 3.0);
@@ -475,7 +492,7 @@ void main() {
 	// Steering
 	float g0 = ground(E.p.xz);
 	bool air = E.p.y > g0 + 0.05;
-	float grip = st == DYING ? 2.0 : air ? 1.0 : (st == DASH ? 9.0 : 7.0);
+	float grip = st == DYING ? (air ? 0.4 : 5.0) : air ? 1.0 : (st == DASH ? 9.0 : 7.0);
 	E.v.xz += (want - E.v.xz) * min(grip * dt, 1.0);
 	if (st != DYING) {
 		ivec2 c = cell_of(E.p.xz);
@@ -513,7 +530,7 @@ void main() {
 	E.p.xyz += E.v.xyz * dt;
 
 	room = sdf(E.p.xz) - D.a.z;
-	if (room < 0.0) {
+	if (room < 0.0 && !squeeze) {
 		out_ = away_from_wall(E.p.xz);
 		E.p.xz -= out_ * room;
 		E.v.xz -= out_ * min(dot(E.v.xz, out_), 0.0);
@@ -526,7 +543,7 @@ void main() {
 	float edge = length(E.p.xz);
 	if (edge > P.map.z) E.p.xz *= P.map.z / edge;
 	float g = ground(E.p.xz);
-	if (E.p.y <= g) { E.p.y = g; E.v.y = max(E.v.y, 0.0); }
+	if (E.p.y <= g) { E.p.y = g; E.v.y = st == DYING && E.v.y < -2.0 ? E.v.y * -0.35 : max(E.v.y, 0.0); }
 
 	vec2 look = face_player ? dir : (st == WINDUP || st == DASH) ? E.x.xy : E.v.xz;
 	if (st != DYING && st != REVIVE && st != STUN && dot(look, look) > 0.01) {
